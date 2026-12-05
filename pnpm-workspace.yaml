@@ -14,6 +14,8 @@ allowBuilds:
   '@firebase/util': false
   '@prisma/client': true
   '@prisma/engines': true
+  # Telemetria opcional do swagger-ui-dist; script de postinstall nao precisa rodar.
+  '@scarf/scarf': false
   msgpackr-extract: true
   prisma: true
   protobufjs: false

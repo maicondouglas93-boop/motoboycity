@@ -6,17 +6,23 @@ info:
   description: |
     API genérica e multi-parceiro do MOTOboyCity para integração servidor-para-servidor.
 
-    **Autenticação e precedência de cabeçalhos:**
-    - Envie `Authorization: Bearer <apiKey>` **ou** `X-API-Key: <apiKey>` (nunca em frontend/navegador).
+    **Autenticação e escopos (`Authorization: Bearer` ou `X-API-Key`):**
+    - Envie `Authorization: Bearer <apiKey>` **ou** `X-API-Key: <apiKey>` exclusivamente a partir do servidor do sistema parceiro (nunca em frontend/navegador).
     - Se o cabeçalho `Authorization` estiver presente na requisição e **não** seguir o formato `Bearer <token>`,
       a requisição será rejeitada imediatamente com `401 UNAUTHORIZED`, **sem fallback** para `X-API-Key`.
+    - Escopos aplicados por rota: `deliveries:read` (`/partner/v1/me` e consultas/listagem), `deliveries:create` (`POST /partner/v1/deliveries`) e `deliveries:cancel` (`POST /partner/v1/deliveries/{id}/cancel`).
 
-    **Rastreamento:**
+    **Modos de criação, idempotência e isolamento:**
+    - **Modo A (`destinationKnownAtCreation: true`):** exige `dropoffAddress` textual completo; rejeita coordenadas `lat`/`lng` e calcula distância/valor via servidor.
+    - **Modo B (`destinationKnownAtCreation: false`):** registra `pricingStatus: PENDING_DELIVERY` e calcula distância/preço pela posição GPS na conclusão.
+    - Envie `externalOrderId` único no escopo `(companyId, partnerSystem)` e `Idempotency-Key` em `POST /partner/v1/deliveries` para repetições seguras (`200 OK` com `X-Idempotency-Replayed: true`).
+    - Cancelamento permitido somente antes do aceite do entregador (`SCHEDULED` ou `AWAITING_DRIVER`).
+
+    **Rastreamento e acompanhamento:**
     - Todas as respostas (sucesso e erro) retornam o cabeçalho `X-Request-Id`.
-    - Respostas de erro repetem esse identificador em `error.requestId`.
-
-    **Acompanhamento de status:**
+    - Respostas de erro seguem envelope padrão `{ error: { code, message, retryable, details?, requestId } }`.
     - Esta versão **não** possui webhooks outbound para a Partner API; o acompanhamento é feito via consulta/polling.
+    - Consulte o Guia Técnico do Desenvolvedor entregue no kit de integração do MOTOboyCity para recomendações de polling, tratamento de erros e checklist de homologação.
 
 servers:
   - url: http://localhost:3333
@@ -297,6 +303,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PartnerDeliveryResponse'
+              examples:
+                replayIdempotente:
+                  summary: 'Replay idempotente da entrega já criada (`X-Idempotency-Replayed: true`)'
+                  value:
+                    id: 9f8e7d6c-5b4a-4321-8765-123456789abc
+                    displayNumber: 1042
+                    externalOrderId: VENDA-2026-000145
+                    externalOrderNumber: VENDA-2026-000145
+                    partnerSystem: INOVAFARMA
+                    status: AWAITING_DRIVER
+                    serviceTypeId: 11111111-1111-4111-8111-111111111111
+                    serviceTypeName: Motoboy
+                    destinationKnownAtCreation: true
+                    pricingStatus: CALCULATED
+                    distanceKm: 5
+                    totalValue: 15.5
+                    returnValue: 3
+                    surchargeLabel: null
+                    surchargeValue: null
+                    paymentMethod: BILLED
+                    requiresReturn: true
+                    urgent: false
+                    recipientName: Maria Oliveira
+                    recipientPhone: '33999112233'
+                    driverNote: Levar maquininha
+                    customerPaymentMethod: CARD
+                    cashToReturn: null
+                    failureReason: null
+                    scheduledAt: null
+                    statusChangedAt: '2026-12-05T20:10:00.000Z'
+                    createdAt: '2026-12-05T20:10:00.000Z'
+                    pickupAddress:
+                      street: Av. Presidente Vargas
+                      number: '100'
+                      complement: Loja 1
+                      city: Lajinha
+                      state: MG
+                      zip: '36980000'
+                      referenceNote: null
+                    dropoffAddress:
+                      street: Rua Dr. Adjalme Botelho
+                      number: '210'
+                      complement: Apto 201
+                      city: Lajinha
+                      state: MG
+                      zip: '36980000'
+                      referenceNote: Próximo à praça
+                    driver: null
+                    statusHistory:
+                      - fromStatus: null
+                        toStatus: AWAITING_DRIVER
+                        changedAt: '2026-12-05T20:10:00.000Z'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -384,6 +442,60 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PartnerDeliveryListResponse'
+              examples:
+                listagemPaginada:
+                  summary: Listagem paginada (Modo B em andamento e Modo A concluída)
+                  value:
+                    items:
+                      - id: 2a3b4c5d-6e7f-4890-abcd-ef0123456789
+                        displayNumber: 1043
+                        externalOrderId: VENDA-MODOB-0009
+                        externalOrderNumber: VENDA-MODOB-0009
+                        partnerSystem: INOVAFARMA
+                        status: COLLECTED
+                        serviceTypeId: 11111111-1111-4111-8111-111111111111
+                        serviceTypeName: Motoboy
+                        destinationKnownAtCreation: false
+                        pricingStatus: PENDING_DELIVERY
+                        distanceKm: null
+                        totalValue: null
+                        returnValue: null
+                        surchargeLabel: null
+                        surchargeValue: null
+                        paymentMethod: BILLED
+                        requiresReturn: false
+                        urgent: false
+                        recipientName: João da Zona Rural
+                        customerPaymentMethod: null
+                        scheduledAt: null
+                        statusChangedAt: '2026-12-05T20:18:00.000Z'
+                        createdAt: '2026-12-05T20:12:00.000Z'
+                      - id: 9f8e7d6c-5b4a-4321-8765-123456789abc
+                        displayNumber: 1042
+                        externalOrderId: VENDA-2026-000145
+                        externalOrderNumber: VENDA-2026-000145
+                        partnerSystem: INOVAFARMA
+                        status: COMPLETED
+                        serviceTypeId: 11111111-1111-4111-8111-111111111111
+                        serviceTypeName: Motoboy
+                        destinationKnownAtCreation: true
+                        pricingStatus: CALCULATED
+                        distanceKm: 5
+                        totalValue: 15.5
+                        returnValue: 3
+                        surchargeLabel: null
+                        surchargeValue: null
+                        paymentMethod: BILLED
+                        requiresReturn: true
+                        urgent: false
+                        recipientName: Maria Oliveira
+                        customerPaymentMethod: CARD
+                        scheduledAt: null
+                        statusChangedAt: '2026-12-05T20:28:00.000Z'
+                        createdAt: '2026-12-05T20:10:00.000Z'
+                    page: 1
+                    pageSize: 20
+                    total: 2
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -431,6 +543,62 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PartnerDeliveryResponse'
+              examples:
+                entregaLocalizadaPorExternalId:
+                  summary: Entrega localizada pelo externalOrderId (em atendimento)
+                  value:
+                    id: 9f8e7d6c-5b4a-4321-8765-123456789abc
+                    displayNumber: 1042
+                    externalOrderId: VENDA-2026-000145
+                    externalOrderNumber: VENDA-2026-000145
+                    partnerSystem: INOVAFARMA
+                    status: ACCEPTED
+                    serviceTypeId: 11111111-1111-4111-8111-111111111111
+                    serviceTypeName: Motoboy
+                    destinationKnownAtCreation: true
+                    pricingStatus: CALCULATED
+                    distanceKm: 5
+                    totalValue: 15.5
+                    returnValue: 3
+                    surchargeLabel: null
+                    surchargeValue: null
+                    paymentMethod: BILLED
+                    requiresReturn: true
+                    urgent: false
+                    recipientName: Maria Oliveira
+                    recipientPhone: '33999112233'
+                    driverNote: Levar maquininha
+                    customerPaymentMethod: CARD
+                    cashToReturn: null
+                    failureReason: null
+                    scheduledAt: null
+                    statusChangedAt: '2026-12-05T20:14:00.000Z'
+                    createdAt: '2026-12-05T20:10:00.000Z'
+                    pickupAddress:
+                      street: Av. Presidente Vargas
+                      number: '100'
+                      complement: Loja 1
+                      city: Lajinha
+                      state: MG
+                      zip: '36980000'
+                      referenceNote: null
+                    dropoffAddress:
+                      street: Rua Dr. Adjalme Botelho
+                      number: '210'
+                      complement: Apto 201
+                      city: Lajinha
+                      state: MG
+                      zip: '36980000'
+                      referenceNote: Próximo à praça
+                    driver:
+                      name: Carlos Entregador
+                    statusHistory:
+                      - fromStatus: null
+                        toStatus: AWAITING_DRIVER
+                        changedAt: '2026-12-05T20:10:00.000Z'
+                      - fromStatus: AWAITING_DRIVER
+                        toStatus: ACCEPTED
+                        changedAt: '2026-12-05T20:14:00.000Z'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -479,6 +647,68 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PartnerDeliveryResponse'
+              examples:
+                entregaConcluidaModoB:
+                  summary: Entrega Modo B concluída com preço calculado pelo GPS (5 + 7.2×1.5 = 15.8)
+                  value:
+                    id: 2a3b4c5d-6e7f-4890-abcd-ef0123456789
+                    displayNumber: 1043
+                    externalOrderId: VENDA-MODOB-0009
+                    externalOrderNumber: VENDA-MODOB-0009
+                    partnerSystem: INOVAFARMA
+                    status: COMPLETED
+                    serviceTypeId: 11111111-1111-4111-8111-111111111111
+                    serviceTypeName: Motoboy
+                    destinationKnownAtCreation: false
+                    pricingStatus: CALCULATED
+                    distanceKm: 7.2
+                    totalValue: 15.8
+                    returnValue: null
+                    surchargeLabel: null
+                    surchargeValue: null
+                    paymentMethod: BILLED
+                    requiresReturn: false
+                    urgent: false
+                    recipientName: João da Zona Rural
+                    recipientPhone: '33999887766'
+                    driverNote: Confirmar endereço com o cliente na chegada
+                    customerPaymentMethod: null
+                    cashToReturn: null
+                    failureReason: null
+                    scheduledAt: null
+                    statusChangedAt: '2026-12-05T20:32:00.000Z'
+                    createdAt: '2026-12-05T20:12:00.000Z'
+                    pickupAddress:
+                      street: Av. Presidente Vargas
+                      number: '100'
+                      complement: Loja 1
+                      city: Lajinha
+                      state: MG
+                      zip: '36980000'
+                      referenceNote: null
+                    dropoffAddress:
+                      street: Córrego do Café
+                      number: S/N
+                      complement: null
+                      city: Lajinha
+                      state: MG
+                      zip: '36980000'
+                      referenceNote: Segunda casa após a venda
+                    driver:
+                      name: Carlos Entregador
+                    statusHistory:
+                      - fromStatus: null
+                        toStatus: AWAITING_DRIVER
+                        changedAt: '2026-12-05T20:12:00.000Z'
+                      - fromStatus: AWAITING_DRIVER
+                        toStatus: ACCEPTED
+                        changedAt: '2026-12-05T20:15:00.000Z'
+                      - fromStatus: ACCEPTED
+                        toStatus: COLLECTED
+                        changedAt: '2026-12-05T20:18:00.000Z'
+                      - fromStatus: COLLECTED
+                        toStatus: COMPLETED
+                        changedAt: '2026-12-05T20:32:00.000Z'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -541,6 +771,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PartnerDeliveryResponse'
+              examples:
+                entregaCancelada:
+                  summary: Entrega cancelada antes do aceite (`CANCELLED`)
+                  value:
+                    id: 3c4d5e6f-7a8b-4901-9cde-f01234567890
+                    displayNumber: 1044
+                    externalOrderId: VENDA-2026-000146
+                    externalOrderNumber: VENDA-2026-000146
+                    partnerSystem: INOVAFARMA
+                    status: CANCELLED
+                    serviceTypeId: 11111111-1111-4111-8111-111111111111
+                    serviceTypeName: Motoboy
+                    destinationKnownAtCreation: true
+                    pricingStatus: CALCULATED
+                    distanceKm: 3
+                    totalValue: 9.5
+                    returnValue: null
+                    surchargeLabel: null
+                    surchargeValue: null
+                    paymentMethod: BILLED
+                    requiresReturn: false
+                    urgent: false
+                    recipientName: Pedro Santos
+                    recipientPhone: '33999776655'
+                    driverNote: null
+                    customerPaymentMethod: PIX
+                    cashToReturn: null
+                    failureReason: null
+                    scheduledAt: null
+                    statusChangedAt: '2026-12-05T20:22:00.000Z'
+                    createdAt: '2026-12-05T20:20:00.000Z'
+                    pickupAddress:
+                      street: Av. Presidente Vargas
+                      number: '100'
+                      complement: Loja 1
+                      city: Lajinha
+                      state: MG
+                      zip: '36980000'
+                      referenceNote: null
+                    dropoffAddress:
+                      street: Rua Tiradentes
+                      number: '45'
+                      complement: null
+                      city: Lajinha
+                      state: MG
+                      zip: '36980000'
+                      referenceNote: null
+                    driver: null
+                    statusHistory:
+                      - fromStatus: null
+                        toStatus: AWAITING_DRIVER
+                        changedAt: '2026-12-05T20:20:00.000Z'
+                      - fromStatus: AWAITING_DRIVER
+                        toStatus: CANCELLED
+                        changedAt: '2026-12-05T20:22:00.000Z'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':

@@ -4,8 +4,10 @@
 >
 > **Nota explícita sobre integrações externas (ERP / Inovafarma):** esta API foi projetada como uma **porta de entrada genérica e multi-parceiro** do MOTOboyCity. A integração específica com o ERP **Inovafarma** (ou qualquer outro ERP parceiro) será implementada pelos **desenvolvedores do próprio ERP**, consumindo os endpoints genéricos `/partner/v1/*` documentados neste guia. O backend do MOTOboyCity não contém nem acopla regras específicas de um fornecedor de ERP.
 >
-> **Kit externo para integradores:**
-> - Especificação OpenAPI 3.1: `docs/openapi/partner-api.yaml`
+> **Kit externo para integradores e documentação:**
+> - Especificação OpenAPI 3.1: `docs/openapi/partner-api.yaml` (servida em `/partner/openapi.yaml` quando habilitada)
+> - Interface Swagger UI local/homologação: `/partner/docs` (controlada por `PARTNER_DOCS_ENABLED=false` por padrão; `PARTNER_DOCS_TRY_IT_OUT_ENABLED=false` por padrão)
+> - Guia técnico geral do desenvolvedor: `docs/integrations/partner-api-developer-guide.md`
 > - Coleção Postman: `docs/postman/MotoboyCity-Partner-API.postman_collection.json`
 > - Guia externo (Inovafarma / ERPs): `docs/integrations/inovafarma-partner-api.md`
 > - Checklist de homologação: `docs/integrations/inovafarma-homologation-checklist.md`

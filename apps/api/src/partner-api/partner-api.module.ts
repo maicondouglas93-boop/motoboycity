@@ -4,6 +4,7 @@ import { buildRedisConnectionOptions } from '../common/redis-connection';
 import { DeliveriesModule } from '../deliveries/deliveries.module';
 import { AdminPartnerKeysController } from './controllers/admin-partner-keys.controller';
 import { PartnerMeController } from './controllers/partner-me.controller';
+import { PartnerDocsController } from './docs/partner-docs.controller';
 import { PartnerApiKeyGuard } from './guards/partner-api-key.guard';
 import { PartnerRateLimitGuard } from './guards/partner-rate-limit.guard';
 import { PartnerScopesGuard } from './guards/partner-scopes.guard';
@@ -21,7 +22,12 @@ import { PartnerRateLimitService } from './services/partner-rate-limit.service';
 
 @Module({
   imports: [DeliveriesModule],
-  controllers: [AdminPartnerKeysController, PartnerMeController, PartnerDeliveriesController],
+  controllers: [
+    AdminPartnerKeysController,
+    PartnerMeController,
+    PartnerDeliveriesController,
+    PartnerDocsController,
+  ],
   providers: [
     PartnerApiKeysService,
     PartnerRateLimitService,

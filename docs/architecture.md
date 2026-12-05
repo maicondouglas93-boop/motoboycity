@@ -912,12 +912,19 @@ motor financeiro paralelo nem interferência no fluxo legado do Aiqfome.
 - **Modos:** A (endereço textual geocodificado pelo backend; coordenadas do parceiro
   são recusadas) e B (`PENDING_DELIVERY`, preço pelo GPS do motoboy na conclusão).
 - Contratos internos, segurança e guia de E2E/homologação em `docs/partner-api.md`;
-  kit externo para integradores em `docs/openapi/partner-api.yaml`,
+  kit externo para integradores em `docs/integrations/partner-api-developer-guide.md`,
+  `docs/openapi/partner-api.yaml`,
   `docs/postman/MotoboyCity-Partner-API.postman_collection.json`,
   `docs/integrations/inovafarma-partner-api.md` e
   `docs/integrations/inovafarma-homologation-checklist.md`. A integração com o
   Inovafarma é responsabilidade dos desenvolvedores do ERP, consumindo esta API
   genérica.
+- **Documentação Swagger UI / OpenAPI servida sob demanda (`PartnerDocsController`):**
+  expõe `/partner/docs` e `/partner/openapi.yaml` diretamente do arquivo único
+  `docs/openapi/partner-api.yaml` com assets locais (`swagger-ui-dist`), permanecendo
+  **desativada por padrão** (`PARTNER_DOCS_ENABLED=false`, HTTP `404`), com Try it out
+  desligado por padrão (`PARTNER_DOCS_TRY_IT_OUT_ENABLED=false`, sempre bloqueado em
+  produção) e CSP restrita exclusivamente à rota `/partner/docs`.
 
 ## 12. Dívidas estruturais conhecidas
 

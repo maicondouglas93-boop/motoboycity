@@ -92,7 +92,8 @@ A **Partner API v1** (`apps/api/src/partner-api/`) é uma porta de entrada HTTP/
   - Respostas e erros (`error.code`, `retryable`, `requestId`/`X-Request-Id`) são sanitizados sem expor dados financeiros internos, CPF ou segredos.
 - **Referências:**
   - **Internas:** `docs/partner-api.md` e `docs/architecture.md`.
-  - **Kit externo para integradores:** `docs/openapi/partner-api.yaml` (OpenAPI 3.1.0), `docs/postman/MotoboyCity-Partner-API.postman_collection.json`, `docs/integrations/inovafarma-partner-api.md` e `docs/integrations/inovafarma-homologation-checklist.md`.
+  - **Swagger UI / OpenAPI local:** `GET /partner/docs` e `GET /partner/openapi.yaml` servidos pelo `PartnerDocsController` diretamente de `docs/openapi/partner-api.yaml`, **desativados por padrão** (`PARTNER_DOCS_ENABLED=false`, e `PARTNER_DOCS_TRY_IT_OUT_ENABLED=false` sempre bloqueado em produção).
+  - **Kit externo para integradores:** `docs/integrations/partner-api-developer-guide.md`, `docs/openapi/partner-api.yaml` (OpenAPI 3.1.0), `docs/postman/MotoboyCity-Partner-API.postman_collection.json`, `docs/integrations/inovafarma-partner-api.md` e `docs/integrations/inovafarma-homologation-checklist.md`.
 
 ## Pronto para publicação — separação de cadastros e operação por cidade no ADM e autocadastro
 
