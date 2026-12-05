@@ -77,4 +77,5 @@ export * from './deliveries/return-to-queue.schema';
 export * from './deliveries/retroactive-marking.schema';
 export * from './tracking/tracking.schema';
 export * from './integrations/aiqfome.schema';
+export * from './partner-api/partner-api.schema';
 export * from './ops';

@@ -18176,3 +18176,195 @@ Não verificado: inspeção visual autenticada no navegador. Publicado em `main`
 | `pnpm --filter @motoboycity/admin-web run build` | aprovado |
 
 Não verificado: lançamento manual de ajuste em navegador autenticado após deploy da API e do Admin Web. Publicado em `main` a pedido do usuário.
+
+## 2026-12-05 — Etapa 2.1 da Partner API: revisão de segurança (`trust proxy`/Redis), validação real e migration em PostgreSQL 17 descartável
+
+- **Decisão e motivo:** concluir a validação real e a revisão de segurança da Etapa 2 (autenticação M2M e gestão de credenciais da Partner API) sem iniciar a Etapa 3:
+  - **Proteção contra spoofing de `X-Forwarded-For` e `trust proxy` explícito:** `PartnerApiKeyGuard.extractClientIp` deixou de ler `request.headers['x-forwarded-for']` diretamente e passou a usar somente `request.ip` (com fallback em `request.socket?.remoteAddress` e normalização de IPv4 mapeado em IPv6 `::ffff:x.x.x.x`). Em `apps/api/src/main.ts`, o bootstrap Express passou a configurar `app.set('trust proxy', resolveTrustProxy())` a partir de `TRUST_PROXY_HOPS` (`apps/api/src/common/trust-proxy.ts`), aceitando apenas `false`/`0` ou um número inteiro explícito de `1` a `10` e falhando no boot para valores inseguros como `true` ou `*`. `render.yaml` define `TRUST_PROXY_HOPS='1'` com nota operacional para validar em produção no Render se a cadeia Cloudflare + Render exige `'1'` ou `'2'`.
+  - **Ordem dos guards da Partner API:** em `PartnerMeController`, `PartnerRateLimitGuard` passou a rodar antes de `PartnerScopesGuard` (`@UseGuards(PartnerApiKeyGuard, PartnerRateLimitGuard, PartnerScopesGuard)`), impedindo que uma chave válida sem escopo consuma banco indefinidamente tomando `403` sem contagem de cota.
+  - **Endurecimento do Redis dedicado e política de falha (`fallback` / `fail-closed`):** `PartnerApiModule` passou a instanciar `PARTNER_API_REDIS` com `lazyConnect: true`, `enableOfflineQueue: false`, `maxRetriesPerRequest: 1`, `connectTimeout: 2000`, `commandTimeout: 1000` e listener `.on('error')` com cooldown de 30 s (logando apenas `error.name`). Em `PartnerRateLimitService`, a indisponibilidade do Redis deixou de fazer fail-open irrestrito: no modo padrão `PARTNER_RATE_LIMIT_FAILURE_MODE=fallback`, aplica janelas em memória com tamanho limitado por instância (`5.000` chaves de cota e `10.000` hashes de IP para anti-brute-force); com `PARTNER_RATE_LIMIT_FAILURE_MODE=fail-closed`, recusa com HTTP `503 SERVICE_UNAVAILABLE` (`retryable: true`). `onModuleDestroy` encerra sem lançar erro quando desconectado.
+- **Arquivos criados/alterados neste recorte:**
+  - `apps/api/src/common/trust-proxy.ts`, `apps/api/src/common/trust-proxy.spec.ts`
+  - `apps/api/src/main.ts`, `.env.example`, `render.yaml`
+  - `apps/api/src/partner-api/partner-api.constants.ts`, `apps/api/src/partner-api/partner-api.module.ts`
+  - `apps/api/src/partner-api/guards/partner-api-key.guard.ts`, `apps/api/src/partner-api/guards/partner-guards.spec.ts`
+  - `apps/api/src/partner-api/controllers/partner-me.controller.ts`
+  - `apps/api/src/partner-api/services/partner-rate-limit.service.ts`, `apps/api/src/partner-api/services/partner-rate-limit.service.spec.ts`
+  - `apps/api/test/partner-api-auth.e2e-spec.ts`
+  - `docs/changelog.md`
+  - (Preservados da Etapa 2 no worktree: `apps/api/prisma/schema.prisma`, `apps/api/prisma/migrations/20261205140000_partner_api_credentials_and_links/migration.sql`, `apps/api/scripts/verify-partner-migration.cjs`, `apps/api/src/app.module.ts`, `apps/api/src/partner-api/**`, `packages/types/src/partner-api.ts`, `packages/validation/src/partner-api/partner-api.schema.ts`.)
+
+| Verificação | Resultado |
+| --- | --- |
+| `pnpm --filter @motoboycity/validation build` e `prisma generate` / `prisma validate` | aprovados |
+| `pnpm typecheck` (8 pacotes) | aprovado (8/8) |
+| `pnpm lint` (8 pacotes) | aprovado (0 erros; 1 aviso pré-existente `no-void` em `apps/driver-app/src/lib/apiClient.ts:29`) |
+| `pnpm --filter @motoboycity/api exec jest --runInBand` | 126 suítes aprovadas, 1 ignorada (`pickup-arrival.integration.spec.ts`); 1874 testes aprovados, 1 ignorado |
+| `pnpm --filter @motoboycity/api run build`, `company-web` build (39 rotas) e `admin-web` build (38 rotas) | aprovados |
+| `node apps/api/scripts/verify-partner-migration.cjs` (PostgreSQL 17 efêmero) | aprovado (baseline de 76 migrations + `20261205140000_partner_api_credentials_and_links`, constraints únicas, múltiplos `NULL` em `idempotencyKey`, `ON DELETE RESTRICT` e rollback validados; container removido) |
+| `partner-api-auth.e2e-spec.ts` em PostgreSQL 17 + Redis 7 efêmeros (`migrate deploy` + `migrate diff --exit-code` + `seed`) | aprovado (`zero drift` confirmado; 1 suíte, 9/9 testes E2E aprovados; containers removidos) |
+
+Não verificado / pendência operacional: confirmar em produção no Render (após deploy autorizado) quantos hops a cadeia Cloudflare + Render acrescenta em `X-Forwarded-For` para manter `TRUST_PROXY_HOPS='1'` ou ajustar para `'2'`; suíte E2E completa legada não executada neste recorte (apenas `partner-api-auth.e2e-spec.ts`). Nenhuma alteração em Aiqfome, `driver-app`, `.env`, banco compartilhado ou deploy. Próximo passo: aguardar aprovação expressa para iniciar a Etapa 3.
+
+
+## 2026-12-05 — Etapa 3.4A da Partner API: contratos compartilhados, schemas Zod e identificação em `/partner/v1/me`
+
+- **Decisão e motivo:** implementar exclusivamente a camada de contratos compartilhados, schemas de validação e enriquecimento do endpoint `GET /partner/v1/me`, preparando a base da Partner API para as operações de entrega sem antecipar `PartnerDeliveriesService`, `PartnerDeliveriesController`, alterações em `DeliveriesService`/`PricingService`, migrations ou mudanças em produção.
+  - **`packages/types/src/partner-api.ts`:** adicionados `PartnerCredentialCompany` e `company` em `PartnerCredentialInfo`; definidos `PartnerPricingStatus` (`'CALCULATED' | 'PENDING_DELIVERY'`), `PartnerDeliveryFailureReason` (espelhando `DeliveryFailureReason`), `PartnerDeliveryAddress` (estritamente textual, sem `lat`/`lng`/`type`), `PartnerDeliveryDriver` (`{ name }` apenas no detalhe), `PartnerDeliveryStatusHistoryItem` (`fromStatus`, `toStatus`, `changedAt`, sem `note`), `PartnerDeliveryListItem` (`externalOrderId` e `partnerSystem` obrigatórios e não nulos; sem `driver`, `recipientPhone`, `driverNote`, `pickupAddress`), `PartnerDeliveryResponse` e tipos auxiliares (`PartnerDeliveryListFilters`, `PartnerDeliveryListResponse`, `PartnerReferenceAddressInput`, `PartnerDropoffAddressInput`, `CreatePartnerDeliveryRequest`, `CancelPartnerDeliveryRequest`).
+  - **`packages/validation/src/partner-api/partner-api.schema.ts`:** reutilizada `deliveryStatusValues` de `list-deliveries-query.schema.ts`; adicionados `partnerExternalOrderIdParamSchema`, `partnerIdempotencyKeySchema`, `partnerCustomerPaymentMethodSchema`, `partnerReferenceAddressSchema` (Modo B estrito e estritamente textual, sem `lat`/`lng`), `partnerDropoffAddressSchema` (Modo A estrito com `lat`/`lng` pareados), `createPartnerDeliverySchema` (`.strict()`, Modo A exigindo `dropoffAddress`, Modo B rejeitando `dropoffAddress` e aceitando `referenceAddress` opcional, agendamento futuro em ISO 8601 com fuso/UTC, rejeição de campos financeiros/internos), `listPartnerDeliveriesQuerySchema` (`.strict()`, paginação 1..50 e datas `AAAA-MM-DD`) e `cancelPartnerDeliverySchema` (`.strict().optional().default({})`). Nenhum schema ou endpoint de cotação foi criado.
+  - **`GET /partner/v1/me`:** `AuthenticatedPartnerContext` recebeu `companyTradeName`, `PartnerApiKeysService.authenticate()` passou a selecionar `company.tradeName` na mesma query e `PartnerMeController.me()` passou a retornar `{ apiKeyId, keyPrefix, company: { id, tradeName }, partnerSystem, scopes, defaultServiceTypeId, rateLimitPerMinute }` por whitelist estrita (sem `apiKey`, `keyHash`, `companyRegionId` ou dados de outras integrações).
+- **Arquivos criados/alterados neste recorte:**
+  - Criado: `apps/api/src/partner-api/controllers/partner-me.controller.spec.ts`
+  - Alterados: `packages/types/src/partner-api.ts`, `packages/validation/src/partner-api/partner-api.schema.ts`, `apps/api/src/partner-api/partner-api.types.ts`, `apps/api/src/partner-api/services/partner-api-keys.service.ts`, `apps/api/src/partner-api/controllers/partner-me.controller.ts`, `apps/api/src/partner-api/partner-api.schema.spec.ts`, `apps/api/src/partner-api/services/partner-api-keys.service.spec.ts`, `apps/api/test/partner-api-auth.e2e-spec.ts`, `docs/changelog.md`.
+
+| Verificação | Resultado |
+| --- | --- |
+| `pnpm --filter @motoboycity/validation build` | aprovado |
+| `pnpm typecheck` (8 pacotes) | aprovado (8/8) |
+| `pnpm lint` (8 pacotes) | aprovado (0 erros; 1 aviso pré-existente `no-void` em `apps/driver-app/src/lib/apiClient.ts:29`, não corrigido por estar fora do escopo) |
+| `pnpm --filter @motoboycity/api exec jest src/partner-api --runInBand` | aprovado (5 suítes, 38 testes aprovados) |
+| `pnpm --filter @motoboycity/api exec jest --runInBand` | aprovado (127 suítes aprovadas, 1 ignorada pré-existente `pickup-arrival.integration.spec.ts`; 1885 testes aprovados, 1 ignorado) |
+| `pnpm --filter @motoboycity/api run build`, `company-web` build (39 rotas) e `admin-web` build (38 rotas) | aprovados |
+
+Não executado neste recorte: suíte E2E em PostgreSQL/Redis (`partner-api-auth.e2e-spec.ts` foi sincronizada e compilada, sem execução de container/banco nesta etapa). Nenhuma migration, alteração em `schema.prisma`, deploy, push ou commit foi realizado. Próximo passo: aguardar aprovação expressa para iniciar a Etapa 3.4B.
+
+## 2026-12-05 — Etapa 3.4B da Partner API: integração com o motor real de entregas e precificação
+
+- **Decisão e motivo:** implementar exclusivamente os métodos de domínio necessários para a Partner API reutilizar o motor real de entregas, despacho e precificação sem criar regras financeiras ou operacionais paralelas e sem expor/aceitar coordenadas fornecidas pelo parceiro:
+  - **Remoção de coordenadas na entrada da Partner API:** `PartnerDropoffAddressInput` (`packages/types/src/partner-api.ts`) e `partnerDropoffAddressSchema` (`packages/validation/src/partner-api/partner-api.schema.ts`) deixaram de aceitar `lat` e `lng` e usam `.strict()` para rejeitar coordenadas enviadas pelo ERP. O backend segue geocodificando o endereço textual pelo Google Maps via `resolverCoordenadaDoDestino()`.
+  - **`PricingService.assertPriceable()` (`apps/api/src/pricing/pricing.service.ts`):** extraído `resolvePricingContext()` compartilhado entre `quote()` e `assertPriceable()`, validando `ServiceType` ativo, região ativa, tabela de preços ativa (empresa com fallback para região), comissão configurada em faixa válida (`0..100`), `includedDistanceKm >= 0` e presença de `returnFee` quando `requiresReturn: true` (`ReturnNotSupportedError`), inclusive no Modo B (sem `distanceKm`).
+  - **`DeliveriesService` (`apps/api/src/deliveries/deliveries.service.ts`):**
+    - `detailForCompany(companyId, id)`: leitura estritamente somente leitura escopada à empresa (reaproveitando `mapDeliveryToDetail()`), sem `reverseGeocode`, sem atualização de endereços e sem `financialAdjustment`.
+    - `createFromPartner()`: valida empresa ativa e `PricingService.assertPriceable()` (convertendo `ReturnNotSupportedError` em `UnprocessableEntityException`), copia apenas campos textuais dos endereços, reutiliza `createForResolvedCompany()` sem `idempotencyKey` (gerando UUID aleatório na entrega), mantém `Delivery.integrationId = null` e `Delivery.externalOrderId = null` e grava `PartnerDeliveryLink` na mesma transação via `onCreatedInTx`. `createForResolvedCompany()` também passou a converter `ReturnNotSupportedError` em `UnprocessableEntityException`.
+    - `cancelFromPartner({ companyId, partnerSystem, deliveryId, note })`: exige entrega da empresa com `integrationId === null`, `batchId === null` e `PartnerDeliveryLink` compatível com `(companyId, partnerSystem)`, reutiliza `cancelBySystem()` com condição atômica `where: { id, status, companyId, integrationId: null, batchId: null }` em até 2 tentativas e devolve `CANCELLED | ALREADY_CANCELLED | ALREADY_COMPLETED | NOT_CANCELLABLE | NOT_FOUND`.
+- **Arquivos modificados:**
+  - `packages/types/src/partner-api.ts`
+  - `packages/validation/src/partner-api/partner-api.schema.ts`
+  - `apps/api/src/pricing/pricing.service.ts`
+  - `apps/api/src/deliveries/deliveries.service.ts`
+  - `apps/api/src/partner-api/partner-api.schema.spec.ts`
+  - `apps/api/src/pricing/pricing.service.spec.ts`
+  - `apps/api/src/deliveries/deliveries.service.spec.ts`
+  - `docs/changelog.md`
+
+| Verificação | Resultado |
+| --- | --- |
+| `pnpm --filter @motoboycity/validation build` | aprovado |
+| `pnpm --filter @motoboycity/api exec jest src/pricing/pricing.service.spec.ts src/deliveries/deliveries.service.spec.ts src/partner-api/partner-api.schema.spec.ts --runInBand` | aprovado (3 suítes, 221 testes aprovados) |
+| `pnpm typecheck` (8 pacotes) | aprovado (8/8) |
+| `pnpm lint` (8 pacotes) | aprovado (0 erros; 1 aviso pré-existente `no-void` em `apps/driver-app/src/lib/apiClient.ts:29`, fora do escopo) |
+| `pnpm --filter @motoboycity/api exec jest --runInBand` | aprovado (127 suítes aprovadas, 1 ignorada pré-existente `pickup-arrival.integration.spec.ts`; 1902 testes aprovados, 1 ignorado) |
+| `pnpm --filter @motoboycity/api run build` | aprovado |
+
+Não implementado neste recorte: `PartnerDeliveriesService`, `PartnerDeliveriesController` e rotas HTTP de entregas (reservados à Etapa 3.4C). Nenhuma migration, alteração em `schema.prisma`, deploy, push ou commit foi realizado. Próximo passo: aguardar aprovação expressa para iniciar a Etapa 3.4C.
+
+## 2026-12-05 — Etapa 3.4C da Partner API: camada HTTP e de aplicação de entregas (`PartnerDeliveriesController` e `PartnerDeliveriesService`)
+
+- **Decisão e motivo:** implementar exclusivamente a fachada HTTP e de aplicação da Partner API de entregas reutilizando `DeliveriesService.createFromPartner()`, `DeliveriesService.detailForCompany()` e `DeliveriesService.cancelFromPartner()` sem alterar nenhum método compartilhado dos fluxos existentes (`createForResolvedCompany`, `PricingService.quote`, `cancelBySystem`, `detail`), Aiqfome, painéis web ou `driver-app`:
+  - **Hash canônico e idempotência (`apps/api/src/partner-api/partner-api-request-hash.ts`):** `computePartnerCreateRequestHash()` ordena chaves lexicograficamente via `canonicalJsonStringify()`, normaliza opcionais/nulos/espaços, normaliza `scheduledAt` em UTC e exclui `lat`/`lng` para calcular SHA-256 determinístico.
+  - **Serviço de aplicação (`apps/api/src/partner-api/partner-deliveries.service.ts`):**
+    - `create()`: valida header opcional `Idempotency-Key`, resolve `serviceTypeId ?? partner.defaultServiceTypeId`, executa pré-checagem idempotente por `(companyId, partnerSystem)` antes de acionar `DeliveriesService.createFromPartner()` / Google Maps, trata corrida `P2002` relendo `PartnerDeliveryLink` no mesmo escopo `(companyId, partnerSystem)` sem redisparar despacho/agendamento e mapeia falhas de domínio/infraestrutura para `PartnerApiException` sem vazar SQL, stack trace ou segredos.
+    - `list()`, `getById()`, `getByExternalOrderId()` e `cancel()`: filtram diretamente no banco exigindo `PartnerDeliveryLink` compatível com `(companyId, partnerSystem)` e `integrationId: null`, permitem compartilhamento entre chaves ativas do mesmo `partnerSystem`, retornam `404 DELIVERY_NOT_FOUND` uniforme para entregas de outra empresa, outro `partnerSystem`, manuais ou Aiqfome, e montam estritamente `PartnerDeliveryListItem` / `PartnerDeliveryResponse` por whitelist.
+  - **Controller e módulo (`apps/api/src/partner-api/partner-deliveries.controller.ts` e `partner-api.module.ts`):** expõe as 5 rotas `/partner/v1/deliveries*` (`GET by-external-id/:externalOrderId` antes de `GET :id`) protegidas por `@UseGuards(PartnerApiKeyGuard, PartnerRateLimitGuard, PartnerScopesGuard)` e `@UseFilters(PartnerExceptionFilter)`, conectando `DeliveriesModule` em `PartnerApiModule`.
+- **Arquivos criados:**
+  - `apps/api/src/partner-api/partner-api-request-hash.ts`
+  - `apps/api/src/partner-api/partner-deliveries.service.ts`
+  - `apps/api/src/partner-api/partner-deliveries.controller.ts`
+  - `apps/api/src/partner-api/partner-deliveries.service.spec.ts`
+  - `apps/api/src/partner-api/partner-deliveries.controller.spec.ts`
+- **Arquivos modificados:**
+  - `apps/api/src/partner-api/partner-api.module.ts`
+  - `apps/api/src/deliveries/deliveries.service.spec.ts` (adição de teste de proteção de `cancelBySystem()` sem modificar `deliveries.service.ts`)
+  - `docs/changelog.md`
+
+| Verificação | Resultado |
+| --- | --- |
+| `pnpm --filter @motoboycity/api exec jest src/partner-api src/deliveries/deliveries.service.spec.ts --runInBand` | aprovado (8 suítes, 246 testes aprovados) |
+| `pnpm --filter @motoboycity/api exec jest --runInBand` | aprovado (129 suítes aprovadas, 1 ignorada pré-existente `pickup-arrival.integration.spec.ts`; 1919 testes aprovados, 1 ignorado) |
+| `pnpm typecheck` (8 pacotes) | aprovado (8/8) |
+| `pnpm lint` (8 pacotes) | aprovado (0 erros; 1 aviso pré-existente `no-void` em `apps/driver-app/src/lib/apiClient.ts:29`, fora do escopo) |
+| `pnpm --filter @motoboycity/api run build` | aprovado |
+
+Não executado neste recorte: testes E2E em PostgreSQL/Redis (`partner-api-deliveries.e2e-spec.ts` e revalidação de `partner-api-auth.e2e-spec.ts`), reservados à Etapa 3.4D. Nenhuma migration, alteração em `schema.prisma`, deploy, push ou commit foi realizado. Próximo passo: aguardar aprovação expressa para iniciar a Etapa 3.4D.
+
+## 2026-12-05 — Etapa 3.4D da Partner API: validação E2E, concorrência real, isolamento, regressão e documentação
+
+- **Decisão e motivo:** concluir a validação ponta a ponta da Partner API (`partner/v1`), comprovar isolamento multi-parceiro, idempotência/recuperação `P2002` sob concorrência real, fechamento das lacunas de regressão apontadas na auditoria da Etapa 3.4B e entrega da documentação técnica completa, sem alterar nenhum arquivo de produção (regra estrita da etapa).
+  - **Suíte E2E de entregas da Partner API (`apps/api/test/partner-api-deliveries.e2e-spec.ts`):** executada contra PostgreSQL 17 e Redis 7 descartáveis em portas aleatórias cobrindo:
+    - Criação atômica de entrega + `PartnerDeliveryLink` na mesma transação (`Delivery.integrationId = null`, `Delivery.externalOrderId = null`) e rollback integral em falha de transação sem disparo de despacho/eventos;
+    - Idempotência (`externalOrderId`, `Idempotency-Key`, reordenação de propriedades, trim de strings, fuso equivalente em `scheduledAt`, conflitos `409 EXTERNAL_ORDER_CONFLICT` e `409 IDEMPOTENCY_KEY_REUSED`, política pós-cancelamento sem nova entrega nem redespacho);
+    - Concorrência real via `Promise.allSettled` com barreira sincronizada forçando colisão `P2002` no PostgreSQL (2 e 3 requisições simultâneas no mesmo `externalOrderId` / `Idempotency-Key`, payload conflitante concorrente, 2 IDs distintos, e 2 parceiros simultâneos no mesmo `externalOrderId`, com exatamente 1 criação, 1 vínculo, 1 despacho e recuperação fora da transação abortada);
+    - Isolamento por `(companyId, partnerSystem)` (`INOVAFARMA` vs `OUTRO_ERP`, Empresa A vs Empresa B, pedido manual e integração legada Aiqfome retornando `404 DELIVERY_NOT_FOUND` uniforme) e rotação de chave mantendo acesso aos vínculos do mesmo `partnerSystem`;
+    - Cancelamento (`SCHEDULED`, `AWAITING_DRIVER`, repetição idempotente `CANCELLED`, bloqueios `409 DELIVERY_NOT_CANCELLABLE` / `DELIVERY_ALREADY_COMPLETED`) e corrida real `Promise.allSettled` cancelamento vs aceite (`PATCH /delivery-offers/:offerId/accept`) em 3 rodadas verificando consistência no PostgreSQL;
+    - Modo A (endereço textual geocodificado, rejeição estrita de `lat`/`lng`) e Modo B (`PENDING_DELIVERY` sem chamar Google Maps, conclusão via endpoint existente do motoboy por GPS calculando preço final e refletindo `CALCULATED` na Partner API);
+    - Auditoria profunda de sanitização sobre `/partner/v1/me`, listagem, `:id` e `by-external-id/:externalOrderId` (ausência de CPF, telefone/e-mail/ID interno de motoboy, GPS, `driverValue`, `platformValue`, `financialAdjustment`, `companyCustomerId`, `integrationId`, `batchId`, `changedBy`, `statusHistory.note` e dados de faturamento);
+    - Falhas controladas de Google Maps (`422 UNROUTABLE_ADDRESS`, `503 MAPS_UNAVAILABLE`, timeout sem registro órfão e degradação segura na falha de geocodificação) e Redis (cota ativa, indisponibilidade em modo `fallback`, recusa `503` em `fail-closed` e recuperação posterior).
+  - **Auditoria do hash canônico e regressão (Etapa 3.4B -> 3.4D):**
+    - `apps/api/src/partner-api/partner-deliveries.service.spec.ts`: auditoria de `computePartnerCreateRequestHash()` cobrindo ordenação de chaves, omitido vs `null` (coerente com rejeição `400` de `null` no Zod HTTP), trim, strings vazias (`complement`/`referenceNote`), datas com fusos distintos, booleanos/numéricos, coordenadas/campos proibidos e distinção conservadora de `externalOrderNumber`;
+    - `apps/api/src/deliveries/deliveries.service.spec.ts`: cobertura do caminho feliz de `createFromIntegration()` e conversão de `ReturnNotSupportedError` em `UnprocessableEntityException` em `create()`, `createForCompany()`, `createFromIntegration()` e `createFromStoreOrder()`;
+    - `apps/api/src/integrations/aiqfome/aiqfome-webhook.service.spec.ts`: cobertura de `AiqfomeWebhookService.process()` em `new-order`, `REVIEW` sem retry ao receber `UnprocessableEntityException` (`RETURN_NOT_SUPPORTED`) e `cancel-order`;
+    - `apps/api/src/pricing/pricing.service.spec.ts`: validação direta em `quote()` de comissão inválida (`< 0` / `> 100`) e `includedDistanceKm < 0`.
+  - **Documentação:** criação de `docs/partner-api.md` (explicitando que a integração do Inovafarma será feita pelos desenvolvedores do ERP consumindo esta API genérica) e inclusão da seção da Partner API em `docs/architecture.md`.
+- **Arquivos criados/alterados nesta etapa:**
+  - Criados: `apps/api/test/partner-api-deliveries.e2e-spec.ts`, `docs/partner-api.md`
+  - Alterados: `apps/api/src/partner-api/partner-deliveries.service.spec.ts`, `apps/api/src/deliveries/deliveries.service.spec.ts`, `apps/api/src/integrations/aiqfome/aiqfome-webhook.service.spec.ts`, `apps/api/src/pricing/pricing.service.spec.ts`, `docs/architecture.md`, `docs/changelog.md`
+
+| Verificação | Resultado |
+| --- | --- |
+| `partner-api-auth.e2e-spec.ts` (PG 17 + Redis 7 descartáveis, `migrate deploy`, `migrate diff --exit-code`, `db seed`) | aprovado (`zero drift`, 1 suíte, 9/9 testes E2E) |
+| `partner-api-deliveries.e2e-spec.ts` (PG 17 + Redis 7 descartáveis) | aprovado (1 suíte, 13/13 testes E2E; containers removidos) |
+| `pnpm --filter @motoboycity/api exec jest --runInBand` | aprovado (129 suítes aprovadas, 1 ignorada pré-existente `pickup-arrival.integration.spec.ts`; 1927 testes aprovados, 1 ignorado) |
+| `pnpm typecheck` (8 pacotes) | aprovado (8/8) |
+| `pnpm lint` (8 pacotes) | aprovado (0 erros; 1 aviso pré-existente `no-void` em `apps/driver-app/src/lib/apiClient.ts:29`, fora do escopo) |
+| `pnpm --filter @motoboycity/api run build`, `company-web` build (39 rotas) e `admin-web` build (38 rotas) | aprovados |
+
+Nenhuma alteração em código de produção, `schema.prisma`, migrations, Aiqfome, `driver-app`, `.env`, banco compartilhado/Neon, commit, push ou deploy foi realizada. Próximo passo: aguardar aprovação explícita antes de iniciar a Etapa 3.5.
+
+## 2026-12-05 — Etapa 3.5B da Partner API: correções documentais e kit externo de integração
+
+- **Decisão e motivo:** preparar a documentação oficial e os artefatos de integração para consumo pelos desenvolvedores externos do ERP Inovafarma (sem alterar código de produção, schemas, migrations, `.env` ou infraestrutura), corrigindo as cinco divergências identificadas na auditoria da Etapa 3.5A:
+  - **Correções em `docs/partner-api.md`:**
+    1. Enum `failureReason` corrigido para os valores reais `RECIPIENT_ABSENT`, `ADDRESS_NOT_FOUND`, `RECIPIENT_REFUSED` e `OTHER`;
+    2. Documentação do cabeçalho `X-Request-Id` (presente em sucesso e erro) e `error.requestId` nas respostas de erro, com exemplos completos;
+    3. Correção do exemplo de preço do Modo A com `requiresReturn: true` e `returnValue: 3` para `totalValue: 15.5`, deixando explícito que `totalValue` já embute retorno e taxas;
+    4. Inclusão dos 9 valores de `DeliveryStatus` diferenciando valores aceitos no filtro de consulta (inclui `AWAITING_PAYMENT`) dos 8 status efetivamente alcançados por entregas `BILLED` da Partner API;
+    5. Documentação da precedência real `Authorization: Bearer` vs `X-API-Key` (sem fallback quando `Authorization` vem malformado) e inclusão dos códigos genéricos reais (`BAD_REQUEST`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `UNPROCESSABLE_ENTITY`).
+  - **Kit externo criado:**
+    - `docs/openapi/partner-api.yaml`: especificação OpenAPI 3.1.0 exclusiva dos 6 endpoints `/partner/v1/*`, com `by-external-id/{externalOrderId}` separado de `/{id}`, schemas `.strict()`, Modo A/B em `oneOf`, headers de rate limit/idempotência/`X-Request-Id` e erros completos;
+    - `docs/postman/MotoboyCity-Partner-API.postman_collection.json`: coleção importável v2.1.0 com 5 variáveis (`baseUrl` local `http://localhost:3333`, `apiKey` vazia, `deliveryId`, `externalOrderId`, `idempotencyKey`), 9 requisições do fluxo principal e 4 exemplos autocontidos de erro (`400`, `401`, `409`, `404`), sem credenciais nem URL de produção;
+    - `docs/integrations/inovafarma-partner-api.md`: guia voltado exclusivamente a desenvolvedores externos (seções A–J), sem expor detalhes internos de serviços/banco/infraestrutura e explicitando acompanhamento via polling (sem webhooks outbound);
+    - `docs/integrations/inovafarma-homologation-checklist.md`: roteiro formal com 15 casos obrigatórios e campos de evidência (`delivery.id`, `X-Request-Id`, responsável, data, resultado).
+  - **Referências atualizadas:** `docs/architecture.md` e `docs/changelog.md`.
+
+| Verificação | Resultado |
+| --- | --- |
+| Validação YAML e OpenAPI 3.1.0 (`docs/openapi/partner-api.yaml` via Python 3.12 + PyYAML) | aprovado (`openapi: 3.1.0`, 6 operações `/partner/v1/*`, `$ref` íntegros, enums fiéis, sem `nullable` 3.0) |
+| Validação JSON da coleção Postman (`docs/postman/MotoboyCity-Partner-API.postman_collection.json`) | aprovado (13 requisições, corpos JSON válidos, 5 variáveis, sem credenciais/URL de produção) |
+| Checagem cruzada de consistência, links markdown e ausência de vazamento interno | aprovado |
+| `git diff --check` | aprovado (0 erros; nenhum arquivo de código de produção, schema, migration ou `.env` alterado) |
+
+Nenhuma API key emitida, nenhum banco acessado, nenhum código de produção modificado e nenhum deploy/commit/push realizado. Próximo passo: aguardar aprovação explícita antes de iniciar a Etapa 3.5C.
+
+## 2026-12-05 — Etapa 3.5C (Fase B) da Partner API: correções pré-publicação, isolamento E2E, reset de pré-produção e handoff
+
+- **Decisão e motivo:** executar as correções locais levantadas na auditoria da Fase A para preparar a Partner API para publicação controlada em branch futura, preservando `main`, `render.yaml`, `.github/workflows/ci.yml`, contratos públicos/internos e arquivos não relacionados do worktree:
+  - **Anonimização e placeholders de API Key:** substituição de todas as 28 ocorrências do nome comercial real nos exemplos e testes por `Farmacia Exemplo Ltda` (`docs/partner-api.md`, `docs/openapi/partner-api.yaml`, `docs/postman/MotoboyCity-Partner-API.postman_collection.json`, `docs/integrations/inovafarma-partner-api.md`, `partner-api-auth.e2e-spec.ts`, `partner-api-deliveries.e2e-spec.ts` e specs unitárias da Partner API) e troca dos dois placeholders sintéticos que casavam com `PARTNER_KEY_PATTERN` por `<SUA_API_KEY>` (`docs/partner-api.md`) e `COLOQUE_SUA_API_KEY_AQUI` (coleção Postman E2).
+  - **Reset de pré-produção com integridade referencial:** atualização de `apps/api/scripts/reset-preproduction-data.cjs` para coletar `partnerDeliveryLinks` no snapshot/resumo, preservando explicitamente `partnerApiKeys` (`preservedCounts`), excluir `partnerDeliveryLink` dentro da transação `Serializable` imediatamente antes de `delivery`, validar `partnerDeliveryLinks === 0` em `verifyDatabaseReset` e exportar os helpers usados nos testes; novo teste unitário em `apps/api/scripts/reset-preproduction-data.test.cjs` + prova real com FK `ON DELETE RESTRICT` e rollback em PostgreSQL 17 descartável.
+  - **Isolamento E2E:** captura e restauração automática do registro `platform_settings` (`id: 'global'`) — inclusive quando inicialmente ausente — e limpeza Redis de `authFailKey('127.0.0.1')` e `authFailKey('::1')` em `apps/api/test/partner-api-deliveries.e2e-spec.ts` e `apps/api/test/partner-api-auth.e2e-spec.ts`.
+  - **Documentação:** atualização resumida de `docs/agent-handoff.md` explicitando os 6 endpoints, autenticação/scopes, idempotência, isolamento `(companyId, partnerSystem)`, Modos A/B, referências e estado atual não publicado/homologado.
+- **Arquivos modificados nesta fase:** `docs/partner-api.md`, `docs/openapi/partner-api.yaml`, `docs/postman/MotoboyCity-Partner-API.postman_collection.json`, `docs/integrations/inovafarma-partner-api.md`, `apps/api/src/partner-api/partner-deliveries.controller.spec.ts`, `apps/api/src/partner-api/partner-deliveries.service.spec.ts`, `apps/api/src/partner-api/controllers/partner-me.controller.spec.ts`, `apps/api/src/partner-api/services/partner-api-keys.service.spec.ts`, `apps/api/test/partner-api-auth.e2e-spec.ts`, `apps/api/test/partner-api-deliveries.e2e-spec.ts`, `apps/api/scripts/reset-preproduction-data.cjs`, `apps/api/scripts/reset-preproduction-data.test.cjs`, `docs/agent-handoff.md`, `docs/changelog.md`.
+
+| Verificação | Resultado |
+| --- | --- |
+| `pnpm --filter @motoboycity/api test:data-reset:preproduction` | aprovado (12/12 testes aprovados) |
+| Prova real do reset contra FK `ON DELETE RESTRICT` + rollback em PG 17 descartável | aprovado (`partnerDeliveryLinks: 1`, `deliveries: 1`, `partnerApiKeys: 1` preservada; containers removidos) |
+| `pnpm --filter @motoboycity/api exec jest --runInBand` | aprovado (129 suítes aprovadas, 1 ignorada pré-existente; 1927 testes aprovados, 1 ignorado) |
+| `pnpm --filter @motoboycity/driver-app exec jest --runInBand` | aprovado (32/32 suítes, 265/265 testes) |
+| `pnpm --filter @motoboycity/company-web test` | aprovado (68/68 arquivos, 671/671 testes) |
+| `pnpm typecheck` e `pnpm lint` (8 pacotes) | aprovados (8/8 em ambos; `0` erros) |
+| `node apps/api/scripts/verify-partner-migration.cjs` (PG 17 descartável) | aprovado (baseline 76 migrations + migration aditiva + constraints/rollback) |
+| `prisma migrate deploy` + `prisma migrate diff --exit-code` (PG 17 descartável) | aprovados (77/77 migrations; `No difference detected`) |
+| E2E Partner API + suítes adjacentes em PG 17 + Redis 7 descartáveis | aprovados (7 suítes conjuntas / 76 testes; cenários com `platform_settings` customizado, ausente e ordem alternada com restauração exata e zero chaves `auth-fail` IPv4/IPv6 residuais) |
+| Validação OpenAPI 3.1.0, JSON Postman (13 requests), varredura de anonimização e `git diff --check` | aprovados (`0` ocorrências do nome comercial real nos exemplos, `0` chaves casando com `PARTNER_KEY_PATTERN`, `0` erros de whitespace) |
+
+Nenhuma branch foi criada ou alterada, nenhum `git add`/`commit`/`push`/`deploy` foi executado, `render.yaml` e `.github/workflows/ci.yml` não foram modificados nesta fase e os 142 arquivos externos (`.agents/skills/clerk*` e `skills-lock.json`) permanecem fora de stage. Próximo passo: revisão e autorização explícita para criação de branch dedicada, stage seletivo e publicação controlada.

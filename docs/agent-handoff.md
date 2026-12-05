@@ -8,7 +8,7 @@
 > - decisões de negócio confirmadas → `business-rules.md`
 > - fluxo de trabalho e armadilhas → `ai-agent-guide.md`
 >
-> Última revisão: **2026-11-24**, correção de ponto flutuante na validação de
+> Última revisão: **2026-12-05**, preparação para publicação controlada da **Partner API B2B (`partner/v1`)** (anonimização dos exemplos públicos, remoção de placeholders sintéticos no formato real de chave, correção de integridade referencial no `reset-preproduction-data.cjs` para `partner_delivery_links`, isolamento de `platform_settings` e limpeza de IPv4/IPv6 nas suítes E2E — **implementada e validada localmente, ainda não publicada/homologada em produção**); antes, em **2026-11-24**, correção de ponto flutuante na validação de
 > centavos dos schemas financeiros (`adjustDriverWalletSchema`,
 > `requestWithdrawalSchema` e `createPaymentNoticeSchema`) e exibição de
 > `issues[0].message` no `WalletAdjustmentDialog` do `admin-web` (commit e push
@@ -71,6 +71,28 @@ validação:
 
 Não marque item como concluído sem evidência de código e teste. Não registre
 secrets nem conteúdo de `.env` em nenhum dos três.
+
+## Implementada localmente (não publicada/homologada) — Partner API B2B (`v1`)
+
+A **Partner API v1** (`apps/api/src/partner-api/`) é uma porta de entrada HTTP/JSON genérica e multi-parceiro sob `/partner/v1`, construída para integrar ERPs externos (inicialmente o Inovafarma, sob responsabilidade dos desenvolvedores do ERP) reutilizando integralmente o motor real de entregas (`DeliveriesService`), precificação (`PricingService`), despacho (`DispatchService`) e eventos Socket.IO — sem alterar painéis, loja online, Aiqfome ou app do motoboy.
+
+- **Estado atual:** implementada, documentada e validada localmente em ambiente descartável (PostgreSQL 17 + Redis 7), **ainda não publicada em branch remota, não homologada externamente e não implantada em produção**. Requer publicação controlada em branch de integração (para não acionar auto-deploy em `main`) e aplicação da migration aditiva `20261205140000_partner_api_credentials_and_links` (`partner_api_keys` e `partner_delivery_links`).
+- **6 endpoints públicos (`/partner/v1`):**
+  - `GET /partner/v1/me` — dados não sensíveis da credencial e da empresa vinculada (`deliveries:read`);
+  - `POST /partner/v1/deliveries` — criação idempotente de entrega (`deliveries:create`);
+  - `GET /partner/v1/deliveries` — listagem paginada filtrada por período/status/`externalOrderId` (`deliveries:read`);
+  - `GET /partner/v1/deliveries/by-external-id/:externalOrderId` — consulta pelo identificador do pedido no ERP (`deliveries:read`);
+  - `GET /partner/v1/deliveries/:id` — detalhe operacional da entrega por UUID (`deliveries:read`);
+  - `POST /partner/v1/deliveries/:id/cancel` — cancelamento conforme regras de negócio (`deliveries:cancel`; `409` após aceite/coleta/conclusão).
+- **Autenticação, scopes e proteção:** credenciais M2M geridas por administrador via `/admin/companies/:companyId/partner-keys*`, enviadas por `Authorization: Bearer` (preferencial) ou `X-API-Key`, persistidas apenas com `keyPrefix` + hash `SHA-256` e validadas com `PartnerApiKeyGuard -> PartnerRateLimitGuard -> PartnerScopesGuard` (`deliveries:create`, `deliveries:read`, `deliveries:cancel`, `quotes:read`), cota por chave em Redis dedicado (`PARTNER_RATE_LIMIT_FAILURE_MODE`) e `trust proxy` explícito (`TRUST_PROXY_HOPS`).
+- **Idempotência e isolamento:** criação protegida por `(companyId, partnerSystem, externalOrderId)`, `Idempotency-Key` e `requestHash` (convergindo corrida via tratamento de `P2002`). Vínculos externos vivem exclusivamente em `PartnerDeliveryLink` — `Delivery.integrationId`/`externalOrderId` ficam nulos e acessos a pedidos de outra empresa, outro `partnerSystem`, painel manual ou Aiqfome respondem `404` uniforme.
+- **Modos de entrega, consulta e cancelamento:**
+  - **Modo A (`destinationKnownAtCreation: true`):** recebe apenas endereço textual, rejeita estritamente coordenadas `lat`/`lng` e geocodifica/precifica no servidor pelo fluxo existente;
+  - **Modo B (`destinationKnownAtCreation: false`):** entra como `PENDING_DELIVERY` e calcula distância e valor pelo GPS do motoboy na conclusão;
+  - Respostas e erros (`error.code`, `retryable`, `requestId`/`X-Request-Id`) são sanitizados sem expor dados financeiros internos, CPF ou segredos.
+- **Referências:**
+  - **Internas:** `docs/partner-api.md` e `docs/architecture.md`.
+  - **Kit externo para integradores:** `docs/openapi/partner-api.yaml` (OpenAPI 3.1.0), `docs/postman/MotoboyCity-Partner-API.postman_collection.json`, `docs/integrations/inovafarma-partner-api.md` e `docs/integrations/inovafarma-homologation-checklist.md`.
 
 ## Pronto para publicação — separação de cadastros e operação por cidade no ADM e autocadastro
 

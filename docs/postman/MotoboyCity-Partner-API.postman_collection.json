@@ -1,0 +1,626 @@
+{
+  "info": {
+    "_postman_id": "7f6e5d4c-3b2a-4109-8f7e-6d5c4b3a2910",
+    "name": "MOTOboyCity Partner API v1",
+    "description": "Coleção oficial da Partner API (`/partner/v1`) para integração servidor-para-servidor.\n\n**Configuração inicial:**\n1. Defina `baseUrl` com a URL HTTPS do ambiente de homologação fornecida pelo MOTOboyCity (`http://localhost:3333` é apenas exemplo local; nunca aponte para produção durante homologação).\n2. Preencha `apiKey` com a credencial entregue em canal seguro (`mbc_live_...`).\n3. Ajuste `externalOrderId` e `idempotencyKey` a cada pedido de teste.\n\n**Autenticação:** todas as requisições usam `Authorization: Bearer {{apiKey}}` (alternativamente `X-API-Key`, desde que `Authorization` não seja enviado).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{apiKey}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3333",
+      "type": "string",
+      "description": "Exemplo local. Em homologação, substituir pela URL HTTPS oficial de homologação fornecida pelo MOTOboyCity."
+    },
+    {
+      "key": "apiKey",
+      "value": "",
+      "type": "string",
+      "description": "Credencial M2M fornecida em canal seguro (nunca versionar em repositório)."
+    },
+    {
+      "key": "deliveryId",
+      "value": "",
+      "type": "string",
+      "description": "UUID da entrega preenchido automaticamente após criar entrega nos testes da coleção."
+    },
+    {
+      "key": "externalOrderId",
+      "value": "VENDA-HML-0001",
+      "type": "string",
+      "description": "Identificador externo único do pedido no ERP."
+    },
+    {
+      "key": "idempotencyKey",
+      "value": "idem-hml-0001",
+      "type": "string",
+      "description": "Chave idempotente única por tentativa de criação de entrega."
+    }
+  ],
+  "item": [
+    {
+      "name": "Fluxo Principal (/partner/v1)",
+      "item": [
+        {
+          "name": "01 - Consultar parceiro (/me)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "me"
+              ]
+            },
+            "description": "Valida autenticação, empresa vinculada, partnerSystem, escopos e rateLimitPerMinute."
+          },
+          "response": [
+            {
+              "name": "200 OK - Parceiro autenticado",
+              "originalRequest": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/partner/v1/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "partner",
+                    "v1",
+                    "me"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "X-Request-Id",
+                  "value": "4a1e8f92-3b60-4f7e-9c12-0d55a6e7b890"
+                },
+                {
+                  "key": "X-RateLimit-Limit",
+                  "value": "60"
+                },
+                {
+                  "key": "X-RateLimit-Remaining",
+                  "value": "59"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"apiKeyId\": \"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\n  \"keyPrefix\": \"mbc_live_a1b2c3d4\",\n  \"company\": {\n    \"id\": \"550e8400-e29b-41d4-a716-446655440000\",\n    \"tradeName\": \"Farmacia Exemplo Ltda\"\n  },\n  \"partnerSystem\": \"INOVAFARMA\",\n  \"scopes\": [\n    \"deliveries:create\",\n    \"deliveries:read\",\n    \"deliveries:cancel\"\n  ],\n  \"defaultServiceTypeId\": \"11111111-1111-4111-8111-111111111111\",\n  \"rateLimitPerMinute\": 60\n}"
+            }
+          ]
+        },
+        {
+          "name": "02 - Criar entrega Modo A (Destino conhecido)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  if (body && body.id) { pm.collectionVariables.set('deliveryId', body.id); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalOrderId\": \"{{externalOrderId}}\",\n  \"destinationKnownAtCreation\": true,\n  \"dropoffAddress\": {\n    \"street\": \"Rua Dr. Adjalme Botelho\",\n    \"number\": \"210\",\n    \"complement\": \"Apto 201\",\n    \"city\": \"Lajinha\",\n    \"state\": \"MG\",\n    \"zip\": \"36980000\",\n    \"referenceNote\": \"Próximo à praça\"\n  },\n  \"recipientName\": \"Maria Oliveira\",\n  \"recipientPhone\": \"33999112233\",\n  \"driverNote\": \"Levar maquininha\",\n  \"customerPaymentMethod\": \"CARD\",\n  \"requiresReturn\": true,\n  \"urgent\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/deliveries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "deliveries"
+              ]
+            },
+            "description": "Cria entrega no Modo A usando apenas endereço textual (sem lat/lng). O campo totalValue retornado já inclui returnValue e eventual surchargeValue."
+          },
+          "response": [
+            {
+              "name": "201 Created - Modo A (com retorno incluído no totalValue)",
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "X-Idempotency-Replayed",
+                  "value": "false"
+                },
+                {
+                  "key": "X-Request-Id",
+                  "value": "4a1e8f92-3b60-4f7e-9c12-0d55a6e7b890"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"9f8e7d6c-5b4a-4321-8765-123456789abc\",\n  \"displayNumber\": 1042,\n  \"externalOrderId\": \"VENDA-HML-0001\",\n  \"externalOrderNumber\": \"VENDA-HML-0001\",\n  \"partnerSystem\": \"INOVAFARMA\",\n  \"status\": \"AWAITING_DRIVER\",\n  \"serviceTypeId\": \"11111111-1111-4111-8111-111111111111\",\n  \"serviceTypeName\": \"Motoboy\",\n  \"destinationKnownAtCreation\": true,\n  \"pricingStatus\": \"CALCULATED\",\n  \"distanceKm\": 5,\n  \"totalValue\": 15.5,\n  \"returnValue\": 3,\n  \"surchargeLabel\": null,\n  \"surchargeValue\": null,\n  \"paymentMethod\": \"BILLED\",\n  \"requiresReturn\": true,\n  \"urgent\": false,\n  \"recipientName\": \"Maria Oliveira\",\n  \"recipientPhone\": \"33999112233\",\n  \"driverNote\": \"Levar maquininha\",\n  \"customerPaymentMethod\": \"CARD\",\n  \"cashToReturn\": null,\n  \"failureReason\": null,\n  \"scheduledAt\": null,\n  \"statusChangedAt\": \"2026-12-05T20:10:00.000Z\",\n  \"createdAt\": \"2026-12-05T20:10:00.000Z\",\n  \"pickupAddress\": {\n    \"street\": \"Av. Presidente Vargas\",\n    \"number\": \"100\",\n    \"complement\": \"Loja 1\",\n    \"city\": \"Lajinha\",\n    \"state\": \"MG\",\n    \"zip\": \"36980000\",\n    \"referenceNote\": null\n  },\n  \"dropoffAddress\": {\n    \"street\": \"Rua Dr. Adjalme Botelho\",\n    \"number\": \"210\",\n    \"complement\": \"Apto 201\",\n    \"city\": \"Lajinha\",\n    \"state\": \"MG\",\n    \"zip\": \"36980000\",\n    \"referenceNote\": \"Próximo à praça\"\n  },\n  \"driver\": null,\n  \"statusHistory\": [\n    {\n      \"fromStatus\": null,\n      \"toStatus\": \"AWAITING_DRIVER\",\n      \"changedAt\": \"2026-12-05T20:10:00.000Z\"\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "03 - Criar entrega Modo B (Destino desconhecido)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  if (body && body.id) { pm.collectionVariables.set('deliveryId', body.id); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}-modob"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalOrderId\": \"{{externalOrderId}}-MODOB\",\n  \"destinationKnownAtCreation\": false,\n  \"referenceAddress\": {\n    \"street\": \"Córrego do Café\",\n    \"number\": \"S/N\",\n    \"city\": \"Lajinha\",\n    \"state\": \"MG\",\n    \"zip\": \"36980000\",\n    \"referenceNote\": \"Segunda casa após a venda\"\n  },\n  \"recipientName\": \"João da Zona Rural\",\n  \"recipientPhone\": \"33999887766\",\n  \"driverNote\": \"Confirmar endereço com cliente na entrega\",\n  \"requiresReturn\": false,\n  \"urgent\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/deliveries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "deliveries"
+              ]
+            },
+            "description": "Cria entrega sem endereço de destino calculável na partida. Nasce com pricingStatus PENDING_DELIVERY e recebe valor definitivo após o entregador concluir no aplicativo com GPS."
+          },
+          "response": [
+            {
+              "name": "201 Created - Modo B (PENDING_DELIVERY)",
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "X-Idempotency-Replayed",
+                  "value": "false"
+                },
+                {
+                  "key": "X-Request-Id",
+                  "value": "1e2d3c4b-5a69-4780-9a1b-2c3d4e5f6a7b"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"2a3b4c5d-6e7f-4890-abcd-ef0123456789\",\n  \"displayNumber\": 1043,\n  \"externalOrderId\": \"VENDA-HML-0001-MODOB\",\n  \"externalOrderNumber\": \"VENDA-HML-0001-MODOB\",\n  \"partnerSystem\": \"INOVAFARMA\",\n  \"status\": \"AWAITING_DRIVER\",\n  \"serviceTypeId\": \"11111111-1111-4111-8111-111111111111\",\n  \"serviceTypeName\": \"Motoboy\",\n  \"destinationKnownAtCreation\": false,\n  \"pricingStatus\": \"PENDING_DELIVERY\",\n  \"distanceKm\": null,\n  \"totalValue\": null,\n  \"returnValue\": null,\n  \"surchargeLabel\": null,\n  \"surchargeValue\": null,\n  \"paymentMethod\": \"BILLED\",\n  \"requiresReturn\": false,\n  \"urgent\": false,\n  \"recipientName\": \"João da Zona Rural\",\n  \"recipientPhone\": \"33999887766\",\n  \"driverNote\": \"Confirmar endereço com cliente na entrega\",\n  \"customerPaymentMethod\": null,\n  \"cashToReturn\": null,\n  \"failureReason\": null,\n  \"scheduledAt\": null,\n  \"statusChangedAt\": \"2026-12-05T20:12:00.000Z\",\n  \"createdAt\": \"2026-12-05T20:12:00.000Z\",\n  \"pickupAddress\": {\n    \"street\": \"Av. Presidente Vargas\",\n    \"number\": \"100\",\n    \"complement\": \"Loja 1\",\n    \"city\": \"Lajinha\",\n    \"state\": \"MG\",\n    \"zip\": \"36980000\",\n    \"referenceNote\": null\n  },\n  \"dropoffAddress\": {\n    \"street\": \"Córrego do Café\",\n    \"number\": \"S/N\",\n    \"complement\": null,\n    \"city\": \"Lajinha\",\n    \"state\": \"MG\",\n    \"zip\": \"36980000\",\n    \"referenceNote\": \"Segunda casa após a venda\"\n  },\n  \"driver\": null,\n  \"statusHistory\": [\n    {\n      \"fromStatus\": null,\n      \"toStatus\": \"AWAITING_DRIVER\",\n      \"changedAt\": \"2026-12-05T20:12:00.000Z\"\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "04 - Repetir criação idempotente",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalOrderId\": \"{{externalOrderId}}\",\n  \"destinationKnownAtCreation\": true,\n  \"dropoffAddress\": {\n    \"street\": \"Rua Dr. Adjalme Botelho\",\n    \"number\": \"210\",\n    \"complement\": \"Apto 201\",\n    \"city\": \"Lajinha\",\n    \"state\": \"MG\",\n    \"zip\": \"36980000\",\n    \"referenceNote\": \"Próximo à praça\"\n  },\n  \"recipientName\": \"Maria Oliveira\",\n  \"recipientPhone\": \"33999112233\",\n  \"driverNote\": \"Levar maquininha\",\n  \"customerPaymentMethod\": \"CARD\",\n  \"requiresReturn\": true,\n  \"urgent\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/deliveries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "deliveries"
+              ]
+            },
+            "description": "Reenvia exatamente a requisição 02 para comprovar replay idempotente: deve retornar HTTP 200 com X-Idempotency-Replayed: true e o mesmo id da entrega original."
+          }
+        },
+        {
+          "name": "05 - Consultar entrega por UUID",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/deliveries/{{deliveryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "deliveries",
+                "{{deliveryId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "06 - Consultar entrega por externalOrderId",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/deliveries/by-external-id/{{externalOrderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "deliveries",
+                "by-external-id",
+                "{{externalOrderId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "07 - Listar entregas",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/deliveries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "deliveries"
+              ]
+            }
+          }
+        },
+        {
+          "name": "08 - Listar entregas com filtros",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/deliveries?status=AWAITING_DRIVER&externalOrderId={{externalOrderId}}&from=2026-12-01&to=2026-12-31&page=1&pageSize=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "deliveries"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "AWAITING_DRIVER"
+                },
+                {
+                  "key": "externalOrderId",
+                  "value": "{{externalOrderId}}"
+                },
+                {
+                  "key": "from",
+                  "value": "2026-12-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "pageSize",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "09 - Cancelar entrega",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Cliente desistiu da compra antes da saída do entregador.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/deliveries/{{deliveryId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "deliveries",
+                "{{deliveryId}}",
+                "cancel"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Exemplos de Cenários de Erro",
+      "item": [
+        {
+          "name": "E1 - Erro 400 - Rejeição de coordenadas (lat/lng) no payload",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalOrderId\": \"TESTE-ERR-400-COORDS\",\n  \"destinationKnownAtCreation\": true,\n  \"dropoffAddress\": {\n    \"street\": \"Rua Dr. Adjalme Botelho\",\n    \"number\": \"210\",\n    \"city\": \"Lajinha\",\n    \"state\": \"MG\",\n    \"zip\": \"36980000\",\n    \"lat\": -20.15,\n    \"lng\": -41.62\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/deliveries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "deliveries"
+              ]
+            },
+            "description": "Demonstra rejeição estrita (400 VALIDATION_ERROR) quando o payload inclui lat/lng."
+          },
+          "response": [
+            {
+              "name": "400 Bad Request - VALIDATION_ERROR",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [
+                {
+                  "key": "X-Request-Id",
+                  "value": "f9e8d7c6-1234-4567-89ab-cdef01234567"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": {\n    \"code\": \"VALIDATION_ERROR\",\n    \"message\": \"Dados inválidos.\",\n    \"retryable\": false,\n    \"details\": [\n      {\n        \"field\": \"dropoffAddress\",\n        \"message\": \"Unrecognized keys: \\\"lat\\\", \\\"lng\\\"\"\n      }\n    ],\n    \"requestId\": \"f9e8d7c6-1234-4567-89ab-cdef01234567\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "E2 - Erro 401 - Credencial inválida",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer COLOQUE_SUA_API_KEY_AQUI"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "me"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "401 Unauthorized - Credencial inválida",
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "X-Request-Id",
+                  "value": "3d2c1b0a-4455-4667-8899-00aabbccddeeff"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": {\n    \"code\": \"UNAUTHORIZED\",\n    \"message\": \"Credencial inválida ou expirada.\",\n    \"retryable\": false,\n    \"requestId\": \"3d2c1b0a-4455-4667-8899-00aabbccddeeff\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "E3 - Erro 409 - Conflito de payload divergente",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalOrderId\": \"{{externalOrderId}}\",\n  \"destinationKnownAtCreation\": true,\n  \"dropoffAddress\": {\n    \"street\": \"Rua Dr. Adjalme Botelho\",\n    \"number\": \"210\",\n    \"city\": \"Lajinha\",\n    \"state\": \"MG\",\n    \"zip\": \"36980000\"\n  },\n  \"urgent\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/deliveries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "deliveries"
+              ]
+            },
+            "description": "Execute após a requisição 02: altera urgent/campos mantendo o mesmo externalOrderId ou Idempotency-Key para observar HTTP 409."
+          },
+          "response": [
+            {
+              "name": "409 Conflict - EXTERNAL_ORDER_CONFLICT",
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "X-Request-Id",
+                  "value": "d2c1b0a9-8765-4321-abcd-ef0123456789"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": {\n    \"code\": \"EXTERNAL_ORDER_CONFLICT\",\n    \"message\": \"Já existe uma entrega para este externalOrderId com conteúdo diferente.\",\n    \"retryable\": false,\n    \"requestId\": \"d2c1b0a9-8765-4321-abcd-ef0123456789\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "E4 - Erro 404 - Entrega inexistente ou fora do escopo",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/partner/v1/deliveries/00000000-0000-4000-8000-000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "partner",
+                "v1",
+                "deliveries",
+                "00000000-0000-4000-8000-000000000000"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "404 Not Found - DELIVERY_NOT_FOUND",
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "X-Request-Id",
+                  "value": "7c6d5e4f-3344-4556-a778-99aabbccddee"
+                },
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": {\n    \"code\": \"DELIVERY_NOT_FOUND\",\n    \"message\": \"Entrega não encontrada.\",\n    \"retryable\": false,\n    \"requestId\": \"7c6d5e4f-3344-4556-a778-99aabbccddee\"\n  }\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -47,6 +47,7 @@ import { AdminAuditModule } from './admin/audit/admin-audit.module';
 import { AdminRegionsModule } from './admin/regions/admin-regions.module';
 import { RequestPerformanceInterceptor } from './common/request-performance.interceptor';
 import { AiqfomeModule } from './integrations/aiqfome/aiqfome.module';
+import { PartnerApiModule } from './partner-api/partner-api.module';
 
 @Module({
   imports: [
@@ -112,6 +113,7 @@ import { AiqfomeModule } from './integrations/aiqfome/aiqfome.module';
     PushModule,
     ProfileModule,
     AiqfomeModule,
+    PartnerApiModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

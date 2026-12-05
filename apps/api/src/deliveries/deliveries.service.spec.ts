@@ -160,7 +160,7 @@ describe('DeliveriesService', () => {
     walletTransaction: { findUnique: jest.Mock };
     $transaction: jest.Mock;
   };
-  let pricingService: { quote: jest.Mock };
+  let pricingService: { quote: jest.Mock; assertPriceable: jest.Mock };
   let googleMapsService: {
     getDistance: jest.Mock;
     geocode: jest.Mock;
@@ -192,6 +192,7 @@ describe('DeliveriesService', () => {
       updateMany: jest.Mock;
     };
     deliveryStatusHistory: { create: jest.Mock };
+    partnerDeliveryLink: { create: jest.Mock };
   };
 
   beforeEach(async () => {
@@ -209,6 +210,7 @@ describe('DeliveriesService', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
       deliveryStatusHistory: { create: jest.fn() },
+      partnerDeliveryLink: { create: jest.fn() },
     };
     prisma = {
       company: { findUnique: jest.fn() },
@@ -241,7 +243,10 @@ describe('DeliveriesService', () => {
       walletTransaction: { findUnique: jest.fn().mockResolvedValue(null) },
       $transaction: jest.fn().mockImplementation(async (cb: (tx: unknown) => unknown) => cb(tx)),
     };
-    pricingService = { quote: jest.fn() };
+    pricingService = {
+      quote: jest.fn(),
+      assertPriceable: jest.fn().mockResolvedValue(undefined),
+    };
     googleMapsService = {
       getDistance: jest.fn(),
       geocode: jest.fn().mockResolvedValue(null),
@@ -502,6 +507,112 @@ describe('DeliveriesService', () => {
       expect(tx.deliveryAddress.createMany).toHaveBeenCalledWith({
         data: [expect.objectContaining({ type: 'PICKUP' })],
       });
+    });
+
+    it('create() converte ReturnNotSupportedError em UnprocessableEntityException (RETURN_NOT_SUPPORTED) preservando regra legada', async () => {
+      pricingService.quote.mockRejectedValueOnce(new ReturnNotSupportedError());
+
+      await expect(service.create(companyUser, { ...payload, requiresReturn: true })).rejects.toThrow(
+        UnprocessableEntityException,
+      );
+      expect(tx.delivery.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('createFromIntegration e ReturnNotSupportedError nos fluxos legados (regressão Etapa 3.4D)', () => {
+    const baseIntegrationPayload = {
+      serviceTypeId: 'st-1',
+      destinationKnownAtCreation: true as const,
+      dropoffAddress: dropoffPayload,
+      requiresReturn: true,
+      urgent: false,
+      requiresDeliveryProof: false,
+      requiresCollectionRecipient: false,
+      pickupSurchargeChargedToDriver: false,
+    };
+
+    beforeEach(() => {
+      prisma.company.findUnique.mockResolvedValue({
+        id: 'company-1',
+        status: 'ACTIVE',
+        regionId: 'region-1',
+      });
+      prisma.companyTeamMember.findFirst.mockResolvedValue({
+        user: companyUser,
+        company: { id: 'company-1', status: 'ACTIVE', regionId: 'region-1' },
+      });
+      prisma.companyAddress.findFirst.mockResolvedValue(pickupAddress);
+      googleMapsService.getDistance.mockResolvedValue({ distanceKm: 4, durationMinutes: 15 });
+      pricingService.quote.mockResolvedValue({
+        distanceFee: 6,
+        subtotal: 11,
+        returnValue: 3,
+        totalValue: 14,
+        driverValue: 11.2,
+        platformValue: 2.8,
+        surchargeLabel: null,
+        surchargeValue: 0,
+      });
+      tx.delivery.create.mockResolvedValue({ id: 'delivery-int-1' });
+      prisma.delivery.findUnique.mockResolvedValue(null);
+    });
+
+    it('createFromIntegration() cria entrega com sucesso gravando integrationId, externalOrderId, changedByUserId=null e idempotencyKey determinístico', async () => {
+      prisma.delivery.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(fullDeliveryRow({ id: 'delivery-int-1', companyId: 'company-1' }));
+
+      const detail = await service.createFromIntegration(
+        'company-1',
+        'int-aiqfome-1',
+        'order-7788',
+        baseIntegrationPayload,
+      );
+
+      expect(detail.id).toBe('delivery-int-1');
+      expect(tx.delivery.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+            companyId: 'company-1',
+            integrationId: 'int-aiqfome-1',
+            externalOrderId: 'order-7788',
+          }),
+        }),
+      );
+      expect(tx.deliveryStatusHistory.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          deliveryId: 'delivery-int-1',
+          toStatus: 'AWAITING_DRIVER',
+          changedByUserId: null,
+          note: 'Pedido importado automaticamente do aiqfome.',
+        }),
+      });
+      expect(dispatchService.dispatchDelivery).toHaveBeenCalledWith('delivery-int-1');
+    });
+
+    it('createForCompany(), createFromIntegration() e createFromStoreOrder() convertem ReturnNotSupportedError em UnprocessableEntityException', async () => {
+      prisma.delivery.findUnique.mockResolvedValue(null);
+      googleMapsService.localizar.mockResolvedValueOnce({
+        lat: -20.15,
+        lng: -41.74,
+        precisao: 'ROOFTOP',
+      });
+      pricingService.quote.mockRejectedValue(new ReturnNotSupportedError());
+
+      await expect(
+        service.createForCompany(adminUser, 'company-1', baseIntegrationPayload),
+      ).rejects.toThrow(UnprocessableEntityException);
+
+      await expect(
+        service.createFromIntegration('company-1', 'int-1', 'ext-1', baseIntegrationPayload),
+      ).rejects.toThrow(UnprocessableEntityException);
+
+      await expect(
+        service.createFromStoreOrder('company-1', 'store-1:0', baseIntegrationPayload, 'Pedido #9.'),
+      ).rejects.toThrow(UnprocessableEntityException);
+
+      expect(tx.delivery.create).not.toHaveBeenCalled();
     });
   });
 
@@ -4190,6 +4301,661 @@ describe('DeliveriesService', () => {
       await expect(
         service.updateBeforeAcceptance(adminUser, 'delivery-1', basePayload),
       ).resolves.toMatchObject({ id: 'delivery-1' });
+    });
+  });
+
+  describe('Partner API domain methods (Etapa 3.4B)', () => {
+    const basePartnerInput = {
+      companyId: 'company-1',
+      partnerApiKeyId: 'partner-key-1',
+      partnerSystem: 'INOVAFARMA',
+      keyPrefix: 'mbc_live_a1b2c3d4',
+      externalOrderId: 'VENDA-1001',
+      idempotencyKey: 'idem-1001',
+      requestHash: 'a'.repeat(64),
+      serviceTypeId: 'st-1',
+      destinationKnownAtCreation: true,
+      dropoffAddress: dropoffPayload,
+      recipientName: 'Maria Oliveira',
+      recipientPhone: '33999112233',
+      driverNote: 'Entregar na portaria',
+      customerPaymentMethod: 'CARD' as const,
+      requiresReturn: false,
+      urgent: false,
+    };
+
+    describe('createFromPartner', () => {
+      it('cria entrega no Modo A reutilizando Maps, PricingService, Dispatch, geocodificação e vínculo transacional sem integrationId/externalOrderId na entrega', async () => {
+        prisma.company.findUnique.mockResolvedValue({
+          id: 'company-1',
+          status: 'ACTIVE',
+          regionId: 'region-1',
+        });
+        prisma.companyAddress.findFirst.mockResolvedValue(pickupAddress);
+        googleMapsService.getDistance.mockResolvedValue({ distanceKm: 4.2, durationMinutes: 15 });
+        googleMapsService.geocode.mockResolvedValue({ lat: -20.155, lng: -41.621 });
+        pricingService.quote.mockResolvedValue({
+          distanceFee: 6.3,
+          subtotal: 11.3,
+          returnValue: 4,
+          totalValue: 15.3,
+          driverValue: 13.04,
+          platformValue: 2.26,
+          surchargeLabel: null,
+          surchargeValue: 0,
+        });
+        tx.delivery.create.mockResolvedValue({ id: 'delivery-partner-1', status: 'AWAITING_DRIVER' });
+        prisma.delivery.findFirst.mockResolvedValue(
+          fullDeliveryRow({
+            id: 'delivery-partner-1',
+            displayNumber: 901,
+            totalValue: { toString: () => '15.30' },
+            returnValue: { toString: () => '4.00' },
+          }),
+        );
+
+        const result = await service.createFromPartner({
+          ...basePartnerInput,
+          requiresReturn: true,
+          dropoffAddress: {
+            ...dropoffPayload,
+            lat: -99.9,
+            lng: 99.9,
+          } as unknown as typeof dropoffPayload,
+        });
+
+        expect(pricingService.assertPriceable).toHaveBeenCalledWith({
+          companyId: 'company-1',
+          regionId: 'region-1',
+          serviceTypeId: 'st-1',
+          requiresReturn: true,
+        });
+        expect(googleMapsService.getDistance).toHaveBeenCalledTimes(1);
+        expect(pricingService.quote).toHaveBeenCalledWith({
+          companyId: 'company-1',
+          regionId: 'region-1',
+          serviceTypeId: 'st-1',
+          distanceKm: 4.2,
+          requiresReturn: true,
+        });
+        expect(dispatchService.assertConfigured).toHaveBeenCalledTimes(1);
+        expect(googleMapsService.geocode).toHaveBeenCalledTimes(1);
+
+        const createdData = tx.delivery.create.mock.calls[0]?.[0]?.data as Record<string, unknown>;
+        expect(createdData['id']).toBeUndefined();
+        expect(createdData['integrationId']).toBeUndefined();
+        expect(createdData['externalOrderId']).toBeUndefined();
+        expect(createdData['externalOrderNumber']).toBe('VENDA-1001');
+
+        const createdAddresses = tx.deliveryAddress.createMany.mock.calls[0]?.[0]?.data as Array<
+          Record<string, unknown>
+        >;
+        const dropoffSaved = createdAddresses.find((addr) => addr['type'] === 'DROPOFF');
+        expect(dropoffSaved).toMatchObject({ lat: -20.155, lng: -41.621 });
+
+        expect(tx.deliveryStatusHistory.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            deliveryId: 'delivery-partner-1',
+            fromStatus: null,
+            toStatus: 'AWAITING_DRIVER',
+            changedByUserId: null,
+            note: 'Pedido criado via Partner API (INOVAFARMA, chave mbc_live_a1b2c3d4).',
+          }),
+        });
+        expect(tx.partnerDeliveryLink.create).toHaveBeenCalledWith({
+          data: {
+            companyId: 'company-1',
+            partnerApiKeyId: 'partner-key-1',
+            deliveryId: 'delivery-partner-1',
+            partnerSystem: 'INOVAFARMA',
+            externalOrderId: 'VENDA-1001',
+            idempotencyKey: 'idem-1001',
+            requestHash: 'a'.repeat(64),
+          },
+        });
+        expect(dispatchService.dispatchDelivery).toHaveBeenCalledWith('delivery-partner-1');
+        expect(googleMapsService.reverseGeocode).not.toHaveBeenCalled();
+        expect(realtimeGateway.emitDeliveryUpdated).toHaveBeenCalledTimes(1);
+        expect(result).toMatchObject({
+          id: 'delivery-partner-1',
+          displayNumber: 901,
+          failureReason: null,
+        });
+      });
+
+      it('cria entrega no Modo B (destino desconhecido) com e sem referenceAddress, sem chamar Maps nem pricingService.quote', async () => {
+        prisma.company.findUnique.mockResolvedValue({
+          id: 'company-1',
+          status: 'ACTIVE',
+          regionId: 'region-1',
+        });
+        prisma.companyAddress.findFirst.mockResolvedValue(pickupAddress);
+        tx.delivery.create.mockResolvedValue({ id: 'delivery-modob-1', status: 'AWAITING_DRIVER' });
+        prisma.delivery.findFirst.mockResolvedValue(
+          fullDeliveryRow({
+            id: 'delivery-modob-1',
+            destinationKnownAtCreation: false,
+            distanceKm: null,
+            totalValue: null,
+            driverValue: null,
+            platformValue: null,
+            returnValue: null,
+          }),
+        );
+
+        const result = await service.createFromPartner({
+          ...basePartnerInput,
+          destinationKnownAtCreation: false,
+          dropoffAddress: undefined,
+          referenceAddress: {
+            street: 'Córrego do Café',
+            number: 'S/N',
+            city: 'Lajinha',
+            state: 'MG',
+            zip: '36980000',
+            referenceNote: 'Casa azul após a ponte',
+          },
+          requiresReturn: true,
+        });
+
+        expect(pricingService.assertPriceable).toHaveBeenCalledWith({
+          companyId: 'company-1',
+          regionId: 'region-1',
+          serviceTypeId: 'st-1',
+          requiresReturn: true,
+        });
+        expect(googleMapsService.getDistance).not.toHaveBeenCalled();
+        expect(pricingService.quote).not.toHaveBeenCalled();
+        expect(googleMapsService.geocode).not.toHaveBeenCalled();
+
+        const createdAddresses = tx.deliveryAddress.createMany.mock.calls[0]?.[0]?.data as Array<
+          Record<string, unknown>
+        >;
+        expect(createdAddresses.find((addr) => addr['type'] === 'DROPOFF')).toMatchObject({
+          street: 'Córrego do Café',
+          lat: null,
+          lng: null,
+        });
+        expect(tx.partnerDeliveryLink.create).toHaveBeenCalledTimes(1);
+        expect(dispatchService.dispatchDelivery).toHaveBeenCalledWith('delivery-modob-1');
+        expect(result.destinationKnownAtCreation).toBe(false);
+      });
+
+      it('gera UUIDs distintos para integrações diferentes usando a mesma Idempotency-Key', async () => {
+        prisma.company.findUnique.mockResolvedValue({
+          id: 'company-1',
+          status: 'ACTIVE',
+          regionId: 'region-1',
+        });
+        prisma.companyAddress.findFirst.mockResolvedValue(pickupAddress);
+
+        tx.delivery.create
+          .mockResolvedValueOnce({ id: 'uuid-aleatorio-1', status: 'AWAITING_DRIVER' })
+          .mockResolvedValueOnce({ id: 'uuid-aleatorio-2', status: 'AWAITING_DRIVER' });
+        prisma.delivery.findFirst
+          .mockResolvedValueOnce(fullDeliveryRow({ id: 'uuid-aleatorio-1' }))
+          .mockResolvedValueOnce(fullDeliveryRow({ id: 'uuid-aleatorio-2' }));
+
+        const first = await service.createFromPartner({
+          ...basePartnerInput,
+          destinationKnownAtCreation: false,
+          dropoffAddress: undefined,
+          partnerSystem: 'INOVAFARMA',
+          idempotencyKey: 'shared-idem-key',
+        });
+        const second = await service.createFromPartner({
+          ...basePartnerInput,
+          destinationKnownAtCreation: false,
+          dropoffAddress: undefined,
+          partnerSystem: 'OUTRO_ERP',
+          partnerApiKeyId: 'partner-key-2',
+          idempotencyKey: 'shared-idem-key',
+        });
+
+        expect(first.id).not.toBe(second.id);
+        expect(
+          (tx.delivery.create.mock.calls[0]?.[0]?.data as Record<string, unknown>)['id'],
+        ).toBeUndefined();
+        expect(
+          (tx.delivery.create.mock.calls[1]?.[0]?.data as Record<string, unknown>)['id'],
+        ).toBeUndefined();
+        expect(tx.partnerDeliveryLink.create).toHaveBeenNthCalledWith(
+          1,
+          expect.objectContaining({
+            data: expect.objectContaining({
+              deliveryId: 'uuid-aleatorio-1',
+              partnerSystem: 'INOVAFARMA',
+              idempotencyKey: 'shared-idem-key',
+            }),
+          }),
+        );
+        expect(tx.partnerDeliveryLink.create).toHaveBeenNthCalledWith(
+          2,
+          expect.objectContaining({
+            data: expect.objectContaining({
+              deliveryId: 'uuid-aleatorio-2',
+              partnerSystem: 'OUTRO_ERP',
+              idempotencyKey: 'shared-idem-key',
+            }),
+          }),
+        );
+      });
+
+      it('faz rollback transacional e não deixa Delivery órfã nem dispara despacho se a criação de PartnerDeliveryLink falhar', async () => {
+        prisma.company.findUnique.mockResolvedValue({
+          id: 'company-1',
+          status: 'ACTIVE',
+          regionId: 'region-1',
+        });
+        prisma.companyAddress.findFirst.mockResolvedValue(pickupAddress);
+
+        const committedDeliveries: string[] = [];
+        tx.delivery.create.mockResolvedValue({ id: 'delivery-rolled-back', status: 'AWAITING_DRIVER' });
+        tx.partnerDeliveryLink.create.mockRejectedValue(new Error('link unique failure'));
+        prisma.$transaction.mockImplementationOnce(async (cb: (client: unknown) => Promise<unknown>) => {
+          const staged: string[] = [];
+          const txRollback = {
+            ...tx,
+            delivery: {
+              ...tx.delivery,
+              create: async (args: unknown) => {
+                const row = (await tx.delivery.create(args)) as { id: string };
+                staged.push(row.id);
+                return row;
+              },
+            },
+          };
+          const out = await cb(txRollback);
+          committedDeliveries.push(...staged);
+          return out;
+        });
+
+        await expect(
+          service.createFromPartner({
+            ...basePartnerInput,
+            destinationKnownAtCreation: false,
+            dropoffAddress: undefined,
+          }),
+        ).rejects.toThrow('link unique failure');
+
+        expect(committedDeliveries).toEqual([]);
+        expect(dispatchService.dispatchDelivery).not.toHaveBeenCalled();
+        expect(dispatchService.scheduleActivation).not.toHaveBeenCalled();
+        expect(realtimeGateway.emitDeliveryUpdated).not.toHaveBeenCalled();
+        expect(realtimeGateway.emitAdminActivity).not.toHaveBeenCalled();
+      });
+
+      it('converte ReturnNotSupportedError em UnprocessableEntityException no Modo A e no Modo B', async () => {
+        prisma.company.findUnique.mockResolvedValue({
+          id: 'company-1',
+          status: 'ACTIVE',
+          regionId: 'region-1',
+        });
+        pricingService.assertPriceable.mockRejectedValueOnce(new ReturnNotSupportedError());
+
+        await expect(
+          service.createFromPartner({
+            ...basePartnerInput,
+            destinationKnownAtCreation: false,
+            dropoffAddress: undefined,
+            requiresReturn: true,
+          }),
+        ).rejects.toMatchObject({
+          status: 422,
+        });
+
+        prisma.companyAddress.findFirst.mockResolvedValue(pickupAddress);
+        googleMapsService.getDistance.mockResolvedValue({ distanceKm: 3, durationMinutes: 10 });
+        pricingService.quote.mockRejectedValueOnce(new ReturnNotSupportedError());
+
+        await expect(
+          service.createFromPartner({
+            ...basePartnerInput,
+            requiresReturn: true,
+          }),
+        ).rejects.toBeInstanceOf(UnprocessableEntityException);
+        expect(tx.delivery.create).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('detailForCompany', () => {
+      it('retorna detalhe escopado à empresa estritamente em modo somente leitura, sem reverse geocoding nem escrita', async () => {
+        prisma.delivery.findFirst.mockResolvedValue(
+          fullDeliveryRow({
+            id: 'delivery-ro-1',
+            companyId: 'company-1',
+            failureReason: 'RECIPIENT_ABSENT',
+            addresses: [
+              {
+                type: 'DROPOFF',
+                street: null,
+                number: null,
+                complement: null,
+                city: null,
+                state: null,
+                zip: null,
+                lat: { toString: () => '-20.15' },
+                lng: { toString: () => '-41.62' },
+                referenceNote: null,
+              },
+            ],
+          }),
+        );
+
+        const detail = await service.detailForCompany('company-1', 'delivery-ro-1');
+
+        expect(prisma.delivery.findFirst).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { id: 'delivery-ro-1', companyId: 'company-1' },
+          }),
+        );
+        expect(detail.id).toBe('delivery-ro-1');
+        expect(detail.failureReason).toBe('RECIPIENT_ABSENT');
+        expect(detail.financialAdjustment).toBeUndefined();
+        expect(googleMapsService.reverseGeocode).not.toHaveBeenCalled();
+        expect(prisma.deliveryAddress.updateMany).not.toHaveBeenCalled();
+        expect(prisma.walletTransaction.findUnique).not.toHaveBeenCalled();
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+      });
+
+      it('lança NotFoundException quando entrega não existe ou pertence a outra empresa', async () => {
+        prisma.delivery.findFirst.mockResolvedValueOnce(null);
+        await expect(service.detailForCompany('company-1', 'delivery-x')).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
+
+        prisma.delivery.findFirst.mockResolvedValueOnce(
+          fullDeliveryRow({ id: 'delivery-other', companyId: 'company-2' }),
+        );
+        await expect(
+          service.detailForCompany('company-1', 'delivery-other'),
+        ).rejects.toBeInstanceOf(NotFoundException);
+      });
+    });
+
+    describe('cancelFromPartner', () => {
+      const partnerDeliveryRow = (overrides: Partial<Record<string, unknown>> = {}) =>
+        fullDeliveryRow({
+          companyId: 'company-1',
+          integrationId: null,
+          batchId: null,
+          status: 'AWAITING_DRIVER',
+          partnerDeliveryLink: { companyId: 'company-1', partnerSystem: 'INOVAFARMA' },
+          ...overrides,
+        });
+
+      it('cancela entrega SCHEDULED e AWAITING_DRIVER com vínculo válido, reafirmando empresa e limites no banco', async () => {
+        prisma.delivery.findFirst.mockResolvedValueOnce(
+          partnerDeliveryRow({ status: 'SCHEDULED' }),
+        );
+
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-1',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'Cancelado pela Inovafarma',
+          }),
+        ).resolves.toBe('CANCELLED');
+
+        expect(prisma.delivery.findFirst).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: {
+              id: 'delivery-1',
+              companyId: 'company-1',
+              integrationId: null,
+              partnerDeliveryLink: {
+                is: {
+                  companyId: 'company-1',
+                  partnerSystem: 'INOVAFARMA',
+                },
+              },
+            },
+          }),
+        );
+        expect(tx.delivery.updateMany).toHaveBeenCalledWith({
+          where: {
+            id: 'delivery-1',
+            status: 'SCHEDULED',
+            companyId: 'company-1',
+            integrationId: null,
+            batchId: null,
+          },
+          data: { status: 'CANCELLED', statusChangedAt: expect.any(Date) },
+        });
+        expect(tx.deliveryStatusHistory.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            deliveryId: 'delivery-1',
+            fromStatus: 'SCHEDULED',
+            toStatus: 'CANCELLED',
+            changedByUserId: null,
+            note: 'Cancelado pela Inovafarma',
+          }),
+        });
+        expect(dispatchService.cancelScheduledActivation).toHaveBeenCalledWith('delivery-1');
+        expect(realtimeGateway.emitDeliveryUpdated).toHaveBeenCalledTimes(1);
+
+        prisma.delivery.findFirst.mockResolvedValueOnce(
+          partnerDeliveryRow({ status: 'AWAITING_DRIVER' }),
+        );
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-1',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'Cancelado pela Inovafarma',
+          }),
+        ).resolves.toBe('CANCELLED');
+        expect(dispatchService.cancelPendingOfferForDelivery).toHaveBeenCalledWith('delivery-1');
+      });
+
+      it('retorna ALREADY_CANCELLED e ALREADY_COMPLETED sem alterar o banco', async () => {
+        prisma.delivery.findFirst.mockResolvedValueOnce(
+          partnerDeliveryRow({ status: 'CANCELLED' }),
+        );
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-1',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'x',
+          }),
+        ).resolves.toBe('ALREADY_CANCELLED');
+
+        prisma.delivery.findFirst.mockResolvedValueOnce(
+          partnerDeliveryRow({ status: 'COMPLETED' }),
+        );
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-1',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'x',
+          }),
+        ).resolves.toBe('ALREADY_COMPLETED');
+
+        expect(tx.delivery.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('retorna NOT_FOUND para outra empresa, entrega manual, outro partnerSystem ou Aiqfome', async () => {
+        prisma.delivery.findFirst.mockResolvedValueOnce(null);
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-2',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'outra empresa',
+          }),
+        ).resolves.toBe('NOT_FOUND');
+
+        prisma.delivery.findFirst.mockResolvedValueOnce(
+          partnerDeliveryRow({ partnerDeliveryLink: null }),
+        );
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-1',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'manual sem vínculo',
+          }),
+        ).resolves.toBe('NOT_FOUND');
+
+        prisma.delivery.findFirst.mockResolvedValueOnce(
+          partnerDeliveryRow({
+            partnerDeliveryLink: { companyId: 'company-1', partnerSystem: 'OUTRO_ERP' },
+          }),
+        );
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-1',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'outro partnerSystem',
+          }),
+        ).resolves.toBe('NOT_FOUND');
+
+        prisma.delivery.findFirst.mockResolvedValueOnce(
+          partnerDeliveryRow({ integrationId: 'aiqfome-int-1' }),
+        );
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-1',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'aiqfome',
+          }),
+        ).resolves.toBe('NOT_FOUND');
+
+        expect(tx.delivery.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('retorna NOT_CANCELLABLE para entrega em lote ou já aceita por motoboy', async () => {
+        prisma.delivery.findFirst.mockResolvedValueOnce(
+          partnerDeliveryRow({ batchId: 'batch-1', status: 'AWAITING_DRIVER' }),
+        );
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-1',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'lote',
+          }),
+        ).resolves.toBe('NOT_CANCELLABLE');
+
+        prisma.delivery.findFirst.mockResolvedValueOnce(
+          partnerDeliveryRow({ status: 'ACCEPTED' }),
+        );
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-1',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'já aceito',
+          }),
+        ).resolves.toBe('NOT_CANCELLABLE');
+
+        expect(tx.delivery.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('trata concorrência entre mudança de status e cancelamento de forma atômica', async () => {
+        // Caso 1: SCHEDULED passa para AWAITING_DRIVER durante o cancelamento -> relê e cancela.
+        prisma.delivery.findFirst
+          .mockResolvedValueOnce(partnerDeliveryRow({ status: 'SCHEDULED' }))
+          .mockResolvedValueOnce(partnerDeliveryRow({ status: 'AWAITING_DRIVER' }));
+        tx.delivery.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-1',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'corrida agendada',
+          }),
+        ).resolves.toBe('CANCELLED');
+        expect(dispatchService.cancelPendingOfferForDelivery).toHaveBeenCalledWith('delivery-1');
+
+        // Caso 2: motoboy aceita entre leitura e escrita -> devolve NOT_CANCELLABLE sem histórico.
+        tx.deliveryStatusHistory.create.mockClear();
+        prisma.delivery.findFirst
+          .mockResolvedValueOnce(partnerDeliveryRow({ status: 'AWAITING_DRIVER' }))
+          .mockResolvedValueOnce(partnerDeliveryRow({ status: 'ACCEPTED' }));
+        tx.delivery.updateMany.mockResolvedValueOnce({ count: 0 });
+
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-1',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'corrida aceite',
+          }),
+        ).resolves.toBe('NOT_CANCELLABLE');
+        expect(tx.deliveryStatusHistory.create).not.toHaveBeenCalled();
+
+        // Caso 3: outro cancelamento concorrente conclui antes -> devolve ALREADY_CANCELLED sem histórico duplicado.
+        prisma.delivery.findFirst
+          .mockResolvedValueOnce(partnerDeliveryRow({ status: 'AWAITING_DRIVER' }))
+          .mockResolvedValueOnce(partnerDeliveryRow({ status: 'CANCELLED' }));
+        tx.delivery.updateMany.mockResolvedValueOnce({ count: 0 });
+
+        await expect(
+          service.cancelFromPartner({
+            companyId: 'company-1',
+            partnerSystem: 'INOVAFARMA',
+            deliveryId: 'delivery-1',
+            note: 'corrida cancelamento duplo',
+          }),
+        ).resolves.toBe('ALREADY_CANCELLED');
+        expect(tx.deliveryStatusHistory.create).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('proteção dos filtros de cancelBySystem', () => {
+      it('preserva id e status em cancelFromStoreOrder/cancelFromIntegration (sem extraWhere) e em cancelFromPartner (com extraWhere)', async () => {
+        prisma.delivery.findFirst.mockResolvedValueOnce(
+          fullDeliveryRow({ id: 'delivery-store-1', status: 'AWAITING_DRIVER' }),
+        );
+        await service.cancelFromStoreOrder('company-1', 'delivery-store-1', 'Cancelado na loja');
+        expect(tx.delivery.updateMany).toHaveBeenNthCalledWith(1, {
+          where: { id: 'delivery-store-1', status: 'AWAITING_DRIVER' },
+          data: { status: 'CANCELLED', statusChangedAt: expect.any(Date) },
+        });
+
+        prisma.delivery.findUnique.mockResolvedValueOnce(
+          fullDeliveryRow({ id: 'delivery-aiq-1', status: 'SCHEDULED' }),
+        );
+        await service.cancelFromIntegration('integracao-1', 'aiq-order-1');
+        expect(tx.delivery.updateMany).toHaveBeenNthCalledWith(2, {
+          where: { id: 'delivery-aiq-1', status: 'SCHEDULED' },
+          data: { status: 'CANCELLED', statusChangedAt: expect.any(Date) },
+        });
+
+        prisma.delivery.findFirst.mockResolvedValueOnce(
+          fullDeliveryRow({
+            id: 'delivery-partner-1',
+            companyId: 'company-1',
+            integrationId: null,
+            batchId: null,
+            status: 'AWAITING_DRIVER',
+            partnerDeliveryLink: { companyId: 'company-1', partnerSystem: 'INOVAFARMA' },
+          }),
+        );
+        await service.cancelFromPartner({
+          companyId: 'company-1',
+          partnerSystem: 'INOVAFARMA',
+          deliveryId: 'delivery-partner-1',
+          note: 'Cancelado pela Partner API',
+        });
+        expect(tx.delivery.updateMany).toHaveBeenNthCalledWith(3, {
+          where: {
+            id: 'delivery-partner-1',
+            status: 'AWAITING_DRIVER',
+            companyId: 'company-1',
+            integrationId: null,
+            batchId: null,
+          },
+          data: { status: 'CANCELLED', statusChangedAt: expect.any(Date) },
+        });
+      });
     });
   });
 });

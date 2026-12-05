@@ -28,6 +28,7 @@ import type {
 } from '@motoboycity/validation';
 import { companyCustomerPhoneSchema } from '@motoboycity/validation';
 import type {
+  CustomerPaymentMethod,
   DeliveryDestinationPreview,
   DeliveryOperationsResult,
   DeliveryCompletionErrorCode,
@@ -37,9 +38,11 @@ import type {
   DeliverySummaryResult,
   OperationalDeliveryItem,
   OperationalActivityType,
+  PartnerDropoffAddressInput,
+  PartnerReferenceAddressInput,
 } from '@motoboycity/types';
 import { Prisma } from '@prisma/client';
-import type { Delivery, DeliveryStatus, User } from '@prisma/client';
+import type { Delivery, DeliveryFailureReason, DeliveryStatus, User } from '@prisma/client';
 import { AdminPlatformSettingsService } from '../admin/platform-settings/admin-platform-settings.service';
 import { haversineDistanceMeters } from '../common/haversine';
 import { DispatchService } from '../dispatch/dispatch.service';
@@ -114,7 +117,25 @@ interface SystemCreationMetadata {
   historyNote: string;
   integrationId?: string;
   externalOrderId?: string;
+  onCreatedInTx?: (tx: Prisma.TransactionClient, delivery: Delivery) => Promise<void>;
 }
+
+const DELIVERY_DETAIL_INCLUDE = Prisma.validator<Prisma.DeliveryInclude>()({
+  company: true,
+  serviceType: true,
+  addresses: true,
+  driver: {
+    include: { user: { select: { id: true, name: true, email: true, phone: true } } },
+  },
+  invoice: { select: { id: true, number: true, status: true } },
+  statusHistory: {
+    include: { changedByUser: { select: { id: true, name: true } } },
+    orderBy: { changedAt: 'asc' },
+  },
+});
+type DeliveryDetailRow = Prisma.DeliveryGetPayload<{
+  include: typeof DELIVERY_DETAIL_INCLUDE;
+}>;
 
 const OPERATIONAL_DELIVERY_INCLUDE = Prisma.validator<Prisma.DeliveryInclude>()({
   company: true,
@@ -265,6 +286,46 @@ export interface DeliveryDetail extends DeliveryListItem {
   };
 }
 
+export interface CompanyDeliveryDetail extends DeliveryDetail {
+  failureReason: DeliveryFailureReason | null;
+}
+
+export interface CreatePartnerDeliveryDomainInput {
+  companyId: string;
+  partnerApiKeyId: string;
+  partnerSystem: string;
+  keyPrefix: string;
+  externalOrderId: string;
+  idempotencyKey: string | null;
+  requestHash: string;
+  serviceTypeId: string;
+  destinationKnownAtCreation: boolean;
+  dropoffAddress?: PartnerDropoffAddressInput;
+  referenceAddress?: PartnerReferenceAddressInput;
+  recipientName?: string;
+  recipientPhone?: string;
+  externalOrderNumber?: string;
+  driverNote?: string;
+  customerPaymentMethod?: CustomerPaymentMethod;
+  requiresReturn: boolean;
+  urgent: boolean;
+  scheduledAt?: string;
+}
+
+export interface CancelPartnerDeliveryDomainInput {
+  companyId: string;
+  partnerSystem: string;
+  deliveryId: string;
+  note: string;
+}
+
+export type PartnerCancelOutcome =
+  | 'CANCELLED'
+  | 'ALREADY_CANCELLED'
+  | 'ALREADY_COMPLETED'
+  | 'NOT_CANCELLABLE'
+  | 'NOT_FOUND';
+
 export interface DeliveryBatchDetail {
   batchId: string;
   deliveries: DeliveryDetail[];
@@ -399,6 +460,105 @@ export class DeliveriesService {
     }
 
     return this.createForResolvedCompany(admin, company, payload);
+  }
+
+  /**
+   * Entrada exclusiva da Partner API B2B. Reaproveita integralmente o motor real
+   * de entregas e precificação sem sessão humana, mantendo `Delivery.integrationId`
+   * e `Delivery.externalOrderId` nulos, usando UUID aleatório na criação da entrega
+   * e gravando `PartnerDeliveryLink` na mesma transação.
+   */
+  async createFromPartner(input: CreatePartnerDeliveryDomainInput): Promise<CompanyDeliveryDetail> {
+    const company = await this.prisma.company.findUnique({
+      where: { id: input.companyId },
+      select: { id: true, status: true, regionId: true },
+    });
+    if (!company) {
+      throw new NotFoundException('Empresa não encontrada.');
+    }
+    if (company.status === 'SUSPENDED') {
+      throw new ForbiddenException(
+        'A empresa está suspensa e não pode chamar motoboy ou lançar pedidos.',
+      );
+    }
+    if (company.status !== 'ACTIVE') {
+      throw new ForbiddenException('A empresa precisa estar ativa para lançar pedidos.');
+    }
+
+    try {
+      await this.pricingService.assertPriceable({
+        companyId: company.id,
+        regionId: company.regionId,
+        serviceTypeId: input.serviceTypeId,
+        requiresReturn: input.requiresReturn,
+      });
+    } catch (error) {
+      if (error instanceof ReturnNotSupportedError) {
+        throw new UnprocessableEntityException({
+          message: error.message,
+          code: 'RETURN_NOT_SUPPORTED',
+        });
+      }
+      throw error;
+    }
+
+    const toTextualAddressInput = (
+      address: PartnerDropoffAddressInput | PartnerReferenceAddressInput,
+    ): DeliveryAddressInput => ({
+      street: address.street,
+      number: address.number,
+      complement: address.complement,
+      city: address.city,
+      state: address.state,
+      zip: address.zip,
+      referenceNote: address.referenceNote,
+    });
+
+    const payload: CreateDeliveryPayload = {
+      serviceTypeId: input.serviceTypeId,
+      destinationKnownAtCreation: input.destinationKnownAtCreation,
+      ...(input.destinationKnownAtCreation &&
+        input.dropoffAddress && {
+          dropoffAddress: toTextualAddressInput(input.dropoffAddress),
+        }),
+      ...(!input.destinationKnownAtCreation &&
+        input.referenceAddress && {
+          referenceAddress: toTextualAddressInput(input.referenceAddress),
+        }),
+      recipientName: input.recipientName,
+      recipientPhone: input.recipientPhone,
+      externalOrderNumber: input.externalOrderNumber ?? input.externalOrderId.slice(0, 80),
+      driverNote: input.driverNote,
+      customerPaymentMethod: input.customerPaymentMethod,
+      requiresReturn: input.requiresReturn,
+      urgent: input.urgent,
+      requiresDeliveryProof: false,
+      requiresCollectionRecipient: false,
+      pickupSurchargeChargedToDriver: false,
+      scheduledAt: input.scheduledAt,
+    };
+
+    const detail = await this.createForResolvedCompany(null, company, payload, {
+      historyNote: `Pedido criado via Partner API (${input.partnerSystem}, chave ${input.keyPrefix}).`,
+      onCreatedInTx: async (tx, delivery) => {
+        await tx.partnerDeliveryLink.create({
+          data: {
+            companyId: company.id,
+            partnerApiKeyId: input.partnerApiKeyId,
+            deliveryId: delivery.id,
+            partnerSystem: input.partnerSystem,
+            externalOrderId: input.externalOrderId,
+            idempotencyKey: input.idempotencyKey,
+            requestHash: input.requestHash,
+          },
+        });
+      },
+    });
+
+    return {
+      ...detail,
+      failureReason: null,
+    };
   }
 
   /**
@@ -874,7 +1034,7 @@ export class DeliveriesService {
   }
 
   private async createForResolvedCompany(
-    user: User,
+    user: User | null,
     company: { id: string; status: string; regionId: string },
     payload: CreateDeliveryPayload,
     system?: SystemCreationMetadata,
@@ -936,13 +1096,24 @@ export class DeliveriesService {
         );
       }
 
-      const quote = await this.pricingService.quote({
-        companyId: company.id,
-        regionId: company.regionId,
-        serviceTypeId: payload.serviceTypeId,
-        distanceKm,
-        requiresReturn: payload.requiresReturn ?? false,
-      });
+      let quote;
+      try {
+        quote = await this.pricingService.quote({
+          companyId: company.id,
+          regionId: company.regionId,
+          serviceTypeId: payload.serviceTypeId,
+          distanceKm,
+          requiresReturn: payload.requiresReturn ?? false,
+        });
+      } catch (error) {
+        if (error instanceof ReturnNotSupportedError) {
+          throw new UnprocessableEntityException({
+            message: error.message,
+            code: 'RETURN_NOT_SUPPORTED',
+          });
+        }
+        throw error;
+      }
       totalValue = quote.totalValue;
       driverValue = quote.driverValue;
       platformValue = quote.platformValue;
@@ -1046,10 +1217,14 @@ export class DeliveriesService {
             deliveryId: delivery.id,
             fromStatus: null,
             toStatus: initialStatus,
-            changedByUserId: system ? null : user.id,
+            changedByUserId: system || !user ? null : user.id,
             note: system?.historyNote,
           },
         });
+
+        if (system?.onCreatedInTx) {
+          await system.onCreatedInTx(tx, delivery);
+        }
 
         return delivery;
       });
@@ -1069,7 +1244,16 @@ export class DeliveriesService {
       await this.dispatchService.scheduleActivation(created.id, new Date(payload.scheduledAt!));
     }
 
-    const detail = await this.detail(user, created.id);
+    let detail: DeliveryDetail;
+    if (user) {
+      detail = await this.detail(user, created.id);
+    } else {
+      const { failureReason: _failureReason, ...companyDetail } = await this.detailForCompany(
+        company.id,
+        created.id,
+      );
+      detail = companyDetail;
+    }
     this.publishDeliveryUpdate(detail, 'DELIVERY_CREATED');
     return detail;
   }
@@ -1616,19 +1800,7 @@ export class DeliveriesService {
   async detail(user: User, id: string): Promise<DeliveryDetail> {
     const delivery = await this.prisma.delivery.findUnique({
       where: { id },
-      include: {
-        company: true,
-        serviceType: true,
-        addresses: true,
-        driver: {
-          include: { user: { select: { id: true, name: true, email: true, phone: true } } },
-        },
-        invoice: { select: { id: true, number: true, status: true } },
-        statusHistory: {
-          include: { changedByUser: { select: { id: true, name: true } } },
-          orderBy: { changedAt: 'asc' },
-        },
-      },
+      include: DELIVERY_DETAIL_INCLUDE,
     });
     if (!delivery) {
       throw new NotFoundException('Pedido não encontrado.');
@@ -1706,6 +1878,38 @@ export class DeliveriesService {
       }
     }
 
+    return this.mapDeliveryToDetail(delivery, { resolvedGpsAddress, financialAdjustment });
+  }
+
+  /**
+   * Leitura estritamente somente leitura escopada à empresa proprietária, sem
+   * exigir usuário humano, sem reverse geocoding, sem escrita de endereço e sem
+   * dados financeiros administrativos (`financialAdjustment`).
+   */
+  async detailForCompany(companyId: string, id: string): Promise<CompanyDeliveryDetail> {
+    const delivery = await this.prisma.delivery.findFirst({
+      where: { id, companyId },
+      include: DELIVERY_DETAIL_INCLUDE,
+    });
+    if (!delivery || delivery.companyId !== companyId) {
+      throw new NotFoundException('Pedido não encontrado.');
+    }
+
+    return {
+      ...this.mapDeliveryToDetail(delivery),
+      failureReason: delivery.failureReason ?? null,
+    };
+  }
+
+  private mapDeliveryToDetail(
+    delivery: DeliveryDetailRow,
+    options?: {
+      resolvedGpsAddress?: { addressId: string; value: ReverseGeocodedAddress } | null;
+      financialAdjustment?: DeliveryDetail['financialAdjustment'];
+    },
+  ): DeliveryDetail {
+    const resolvedGpsAddress = options?.resolvedGpsAddress ?? null;
+
     return {
       ...this.toListItem(delivery),
       addresses: delivery.addresses.map((address) => {
@@ -1750,7 +1954,7 @@ export class DeliveriesService {
           : null,
         note: entry.note,
       })),
-      financialAdjustment,
+      financialAdjustment: options?.financialAdjustment,
     };
   }
 
@@ -2080,6 +2284,78 @@ export class DeliveriesService {
   }
 
   /**
+   * Cancela uma entrega criada pela Partner API exigindo vínculo ativo em
+   * `PartnerDeliveryLink` para `(companyId, partnerSystem)`, ausência de
+   * integração externa (`integrationId === null`) e ausência de lote.
+   */
+  async cancelFromPartner(
+    input: CancelPartnerDeliveryDomainInput,
+  ): Promise<PartnerCancelOutcome> {
+    const loadPartnerDelivery = () =>
+      this.prisma.delivery.findFirst({
+        where: {
+          id: input.deliveryId,
+          companyId: input.companyId,
+          integrationId: null,
+          partnerDeliveryLink: {
+            is: {
+              companyId: input.companyId,
+              partnerSystem: input.partnerSystem,
+            },
+          },
+        },
+        include: {
+          company: { select: { tradeName: true } },
+          driver: { include: { user: { select: { name: true } } } },
+          partnerDeliveryLink: { select: { companyId: true, partnerSystem: true } },
+        },
+      });
+
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const delivery = await loadPartnerDelivery();
+      if (
+        !delivery ||
+        delivery.companyId !== input.companyId ||
+        delivery.integrationId !== null ||
+        !delivery.partnerDeliveryLink ||
+        delivery.partnerDeliveryLink.companyId !== input.companyId ||
+        delivery.partnerDeliveryLink.partnerSystem !== input.partnerSystem
+      ) {
+        return 'NOT_FOUND';
+      }
+
+      if (delivery.batchId !== null) {
+        return 'NOT_CANCELLABLE';
+      }
+      if (delivery.status === 'CANCELLED') {
+        return 'ALREADY_CANCELLED';
+      }
+      if (delivery.status === 'COMPLETED') {
+        return 'ALREADY_COMPLETED';
+      }
+      if (!COMPANY_CANCELLABLE_STATUSES.includes(delivery.status)) {
+        return 'NOT_CANCELLABLE';
+      }
+
+      if (
+        await this.cancelBySystem(delivery, input.note, {
+          companyId: input.companyId,
+          integrationId: null,
+          batchId: null,
+        })
+      ) {
+        return 'CANCELLED';
+      }
+    }
+
+    const latest = await loadPartnerDelivery();
+    if (!latest) return 'NOT_FOUND';
+    if (latest.status === 'CANCELLED') return 'ALREADY_CANCELLED';
+    if (latest.status === 'COMPLETED') return 'ALREADY_COMPLETED';
+    return 'NOT_CANCELLABLE';
+  }
+
+  /**
    * Cancela, sem autor no histórico, uma corrida que ainda não tem motoboy.
    * Condicional ao status lido: se ele mudou no meio (um motoboy aceitou),
    * devolve `false` e nada muda.
@@ -2090,11 +2366,12 @@ export class DeliveriesService {
       driver: { user: { name: string } } | null;
     },
     note: string,
+    extraWhere?: Prisma.DeliveryWhereInput,
   ): Promise<boolean> {
     const changedAt = new Date();
     const changed = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.delivery.updateMany({
-        where: { id: delivery.id, status: delivery.status },
+        where: { id: delivery.id, status: delivery.status, ...extraWhere },
         data: { status: 'CANCELLED', statusChangedAt: changedAt },
       });
       if (updated.count !== 1) return false;
@@ -3408,7 +3685,7 @@ export class DeliveriesService {
    * historico e nao republica DELIVERY_CREATED.
    */
   private async resumeSingleCreation(
-    user: User,
+    user: User | null,
     companyId: string,
     deliveryId: string,
   ): Promise<DeliveryDetail | null> {
@@ -3428,7 +3705,14 @@ export class DeliveriesService {
     } else if (existing.status === 'SCHEDULED' && existing.scheduledAt) {
       await this.dispatchService.scheduleActivation(existing.id, existing.scheduledAt);
     }
-    return this.detail(user, existing.id);
+    if (user) {
+      return this.detail(user, existing.id);
+    }
+    const { failureReason: _failureReason, ...companyDetail } = await this.detailForCompany(
+      companyId,
+      existing.id,
+    );
+    return companyDetail;
   }
 
   private async resumeBatchCreation(

@@ -890,6 +890,35 @@ Sem polling novo ou chamada de Maps. APKs antigos permanecem
 compativeis, mas nao confirmam os novos criterios. Regras, deploy e limites de
 confiabilidade em `pickup-arrival-alert.md`.
 
+## Partner API B2B (`partner/v1`)
+
+`apps/api/src/partner-api/` expõe uma porta de entrada genérica e multi-parceiro
+(`/partner/v1/me` e `/partner/v1/deliveries*`) que reutiliza integralmente o motor
+real de entregas (`DeliveriesService.createFromPartner()`, `detailForCompany()` e
+`cancelFromPartner()`), a precificação (`PricingService.assertPriceable()` e
+`quote()`), o despacho (`DispatchService`) e os eventos Socket.IO existentes. Não há
+motor financeiro paralelo nem interferência no fluxo legado do Aiqfome.
+
+- **Autenticação, escopos e cota:** chaves M2M por empresa e `partnerSystem`
+  (`PartnerApiKey`, só prefixo + `SHA-256`), guards na ordem
+  `PartnerApiKeyGuard -> PartnerRateLimitGuard -> PartnerScopesGuard`, `trust proxy`
+  explícito (`TRUST_PROXY_HOPS`) e Redis dedicado com política
+  `PARTNER_RATE_LIMIT_FAILURE_MODE=fallback|fail-closed`.
+- **Isolamento e idempotência:** o vínculo externo fica só em `PartnerDeliveryLink`
+  por `(companyId, partnerSystem)`; `Delivery.integrationId` e
+  `Delivery.externalOrderId` permanecem nulos. Acesso cruzado entre parceiros, a
+  pedidos manuais ou ao Aiqfome responde `404` uniforme; corrida de criação converge
+  por recuperação de `P2002` fora da transação abortada.
+- **Modos:** A (endereço textual geocodificado pelo backend; coordenadas do parceiro
+  são recusadas) e B (`PENDING_DELIVERY`, preço pelo GPS do motoboy na conclusão).
+- Contratos internos, segurança e guia de E2E/homologação em `docs/partner-api.md`;
+  kit externo para integradores em `docs/openapi/partner-api.yaml`,
+  `docs/postman/MotoboyCity-Partner-API.postman_collection.json`,
+  `docs/integrations/inovafarma-partner-api.md` e
+  `docs/integrations/inovafarma-homologation-checklist.md`. A integração com o
+  Inovafarma é responsabilidade dos desenvolvedores do ERP, consumindo esta API
+  genérica.
+
 ## 12. Dívidas estruturais conhecidas
 
 Registradas para não serem redescobertas:

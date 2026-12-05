@@ -6,15 +6,20 @@ const {
   CONFIRMATION_TEXT,
   assertDatabaseExecutionGuards,
   assertRedisExecutionGuards,
+  collectSnapshot,
   databaseTarget,
+  executeDatabaseReset,
   executeRedisReset,
   parseArgs,
+  preservedCounts,
   redisConnectionOptions,
   redisSnapshot,
   redisSnapshotFingerprint,
   redisTargetIdentity,
   snapshotFingerprint,
+  snapshotSummary,
   stableStringify,
+  verifyDatabaseReset,
 } = require('./reset-preproduction-data.cjs');
 
 function createRedisHarness({ addActiveJobOnPause = false } = {}) {
@@ -321,4 +326,113 @@ test('pedido ativo exige confirmacao adicional', () => {
   assert.doesNotThrow(() =>
     assertDatabaseExecutionGuards({ ...options, ackActiveDeliveries: true }, context),
   );
+});
+
+test('collectSnapshot, executeDatabaseReset e verifyDatabaseReset limpam partnerDeliveryLinks antes de deliveries e preservam partnerApiKeys', async () => {
+  const tables = {
+    deliveries: [{ id: 'del-1', displayNumber: 1, status: 'COMPLETED', driverId: null, invoiceId: null, batchId: null, totalValue: 15, updatedAt: '2026-12-05T00:00:00.000Z' }],
+    deliveryLocationPoints: [],
+    deliveryAddresses: [{ id: 'addr-1', deliveryId: 'del-1' }],
+    deliveryStatusHistory: [],
+    deliveryOffers: [],
+    partnerDeliveryLinks: [{ id: 'pdl-1', deliveryId: 'del-1', partnerApiKeyId: 'pak-1', partnerSystem: 'INOVAFARMA', externalOrderId: 'ORD-1' }],
+    invoices: [],
+    invoicePaymentNotices: [],
+    invoiceStatusHistory: [],
+    wallets: [],
+    walletTransactions: [],
+    withdrawalRequests: [],
+    withdrawalRequestStatusHistory: [],
+    advanceRequests: [],
+    driverPresenceLogs: [],
+    drivers: [],
+    notifications: [],
+    administrativeAudits: [],
+    partnerApiKeys: [{ id: 'pak-1' }],
+  };
+  const deleteLog = [];
+  let partnerApiKeyDeleteCalled = false;
+
+  const makeModel = (key, extra = {}) => ({
+    async findMany() {
+      return [...tables[key]];
+    },
+    async count() {
+      return tables[key].length;
+    },
+    async deleteMany({ where } = {}) {
+      deleteLog.push(key);
+      if (key === 'deliveries' && tables.partnerDeliveryLinks.length > 0) {
+        throw new Error('Foreign key constraint violated: partner_delivery_links_deliveryId_fkey');
+      }
+      const idList = where?.id?.in ?? [];
+      const before = tables[key].length;
+      tables[key] = tables[key].filter((row) => !idList.includes(row.id));
+      return { count: before - tables[key].length };
+    },
+    ...extra,
+  });
+
+  const db = {
+    delivery: makeModel('deliveries'),
+    deliveryLocationPoint: makeModel('deliveryLocationPoints'),
+    deliveryAddress: makeModel('deliveryAddresses'),
+    deliveryStatusHistory: makeModel('deliveryStatusHistory'),
+    deliveryOffer: makeModel('deliveryOffers'),
+    partnerDeliveryLink: makeModel('partnerDeliveryLinks'),
+    invoice: makeModel('invoices'),
+    invoicePaymentNotice: makeModel('invoicePaymentNotices'),
+    invoiceStatusHistory: makeModel('invoiceStatusHistory'),
+    wallet: makeModel('wallets', { async updateMany() { return { count: 0 }; } }),
+    walletTransaction: makeModel('walletTransactions'),
+    withdrawalRequest: makeModel('withdrawalRequests'),
+    withdrawalRequestStatusHistory: makeModel('withdrawalRequestStatusHistory'),
+    advanceRequest: makeModel('advanceRequests'),
+    driverPresenceLog: makeModel('driverPresenceLogs'),
+    driver: makeModel('drivers', { async updateMany() { return { count: 0 }; } }),
+    notification: makeModel('notifications'),
+    administrativeAudit: makeModel('administrativeAudits'),
+    partnerApiKey: {
+      async count() {
+        return tables.partnerApiKeys.length;
+      },
+      async deleteMany() {
+        partnerApiKeyDeleteCalled = true;
+        return { count: 0 };
+      },
+    },
+    user: { async count() { return 1; } },
+    company: { async count() { return 1; } },
+    region: { async count() { return 1; } },
+    serviceType: { async count() { return 1; } },
+    pricingTable: { async count() { return 1; } },
+    surcharge: { async count() { return 0; } },
+    deviceToken: { async count() { return 0; } },
+  };
+  const prisma = {
+    async $transaction(fn) {
+      return fn(db);
+    },
+  };
+
+  const snap = await collectSnapshot(db);
+  const summary = snapshotSummary(snap);
+  const preserved = await preservedCounts(db);
+  assert.equal(summary.partnerDeliveryLinks, 1);
+  assert.equal(preserved.partnerApiKeys, 1);
+
+  const deleted = await executeDatabaseReset(prisma, snapshotFingerprint(snap), false);
+  assert.equal(deleted.partnerDeliveryLinks, 1);
+  assert.equal(deleted.deliveries, 1);
+  assert.equal(tables.partnerDeliveryLinks.length, 0);
+  assert.equal(tables.deliveries.length, 0);
+  assert.equal(tables.partnerApiKeys.length, 1);
+  assert.equal(partnerApiKeyDeleteCalled, false);
+  assert.ok(
+    deleteLog.indexOf('partnerDeliveryLinks') < deleteLog.indexOf('deliveries'),
+    'partnerDeliveryLinks deve ser apagado antes de deliveries',
+  );
+
+  tables.partnerDeliveryLinks.push({ id: 'pdl-rem', deliveryId: 'del-x' });
+  await assert.rejects(verifyDatabaseReset(db), /partnerDeliveryLinks/);
 });

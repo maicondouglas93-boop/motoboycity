@@ -360,6 +360,8 @@ model User {
   companyStatusChanges    CompanyStatusHistory[]
   driverPunishmentsLifted DriverPunishment[]               @relation("DriverPunishmentRevokedBy")
   webPushSubscriptions    WebPushSubscription[]
+  partnerApiKeysCreated   PartnerApiKey[]                  @relation("PartnerApiKeyCreatedBy")
+  partnerApiKeysRevoked   PartnerApiKey[]                  @relation("PartnerApiKeyRevokedBy")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -506,6 +508,8 @@ model Company {
   storeOrders          StoreOrder[]
   webPushSubscriptions WebPushSubscription[]
   storeAsaasAccount    StoreAsaasAccount?
+  partnerApiKeys       PartnerApiKey[]
+  partnerDeliveryLinks PartnerDeliveryLink[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -974,6 +978,8 @@ model Delivery {
   integrationOutboundEvents IntegrationOutboundEvent[]
   /// O pedido da loja online que esta corrida leva, quando nasceu de um.
   storeOrder                StoreOrder?
+  /// Vínculo idempotente quando a entrega nasceu via Partner API B2B.
+  partnerDeliveryLink       PartnerDeliveryLink?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1496,9 +1502,10 @@ model ServiceType {
   name   String
   active Boolean @default(true)
 
-  driverServiceTypes DriverServiceType[]
-  deliveries         Delivery[]
-  pricingTables      PricingTable[]
+  driverServiceTypes      DriverServiceType[]
+  deliveries              Delivery[]
+  pricingTables           PricingTable[]
+  defaultForPartnerApiKeys PartnerApiKey[]
 
   createdAt DateTime @default(now())
 
@@ -2565,4 +2572,87 @@ model StoreAsaasAccount {
   updatedAt DateTime @updatedAt
 
   @@map("store_asaas_accounts")
+}
+
+// ============================================================================
+// 9. PARTNER API (INTEGRAÇÕES B2B)
+// ============================================================================
+
+enum PartnerApiKeyStatus {
+  ACTIVE
+  REVOKED
+}
+
+/// Credencial M2M para sistemas comerciais externos (ex.: Inovafarma),
+/// sempre vinculada a uma única empresa e isolada da integração Aiqfome.
+/// O segredo completo (256 bits aleatórios) nunca é persistido: apenas o
+/// prefixo público (lookup O(1)) e o hash SHA-256 em hex.
+model PartnerApiKey {
+  id                   String              @id @default(uuid())
+  companyId            String
+  name                 String              @db.VarChar(100)
+  /// Identificador normalizado do sistema integrador (ex.: "INOVAFARMA", "GENERIC").
+  partnerSystem        String              @db.VarChar(40)
+  /// Prefixo identificador da chave ("mbc_live_<8 hex>", 17 chars).
+  keyPrefix            String              @unique @db.VarChar(24)
+  /// Hash SHA-256 (hex, 64 chars) da chave completa; validado via timingSafeEqual.
+  keyHash              String              @db.VarChar(64)
+  /// Escopos autorizados: deliveries:create, deliveries:read, deliveries:cancel, quotes:read.
+  scopes               String[]
+  /// Modalidade padrão opcional usada quando o integrador não enviar serviceTypeId.
+  defaultServiceTypeId String?
+  /// Limite por minuto desta chave (nulo usa o padrão configurado na API).
+  rateLimitPerMinute   Int?
+  status               PartnerApiKeyStatus @default(ACTIVE)
+  expiresAt            DateTime?
+  lastUsedAt           DateTime?
+  createdByUserId      String
+  revokedAt            DateTime?
+  revokedByUserId      String?
+  revocationReason     String?             @db.VarChar(300)
+
+  company            Company               @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  defaultServiceType ServiceType?          @relation(fields: [defaultServiceTypeId], references: [id], onDelete: Restrict)
+  createdBy          User                  @relation("PartnerApiKeyCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  revokedBy          User?                 @relation("PartnerApiKeyRevokedBy", fields: [revokedByUserId], references: [id], onDelete: Restrict)
+  deliveryLinks      PartnerDeliveryLink[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId, status])
+  @@map("partner_api_keys")
+}
+
+/// Vínculo imutável e idempotente entre uma venda de sistema parceiro e uma
+/// entrega do Motoboy City. Totalmente desacoplado de Integration/Aiqfome.
+///
+/// Garantia para a Etapa 3:
+/// - `requestHash` deve ser calculado sobre `externalOrderId` e todos os campos
+///   relevantes normalizados da requisição para rejeitar reuso de chave com payload diferente.
+/// - A criação deste vínculo ocorre na mesma transação da entrega, e qualquer
+///   retomada após conflito concorrente (P2002) deve ser estritamente idempotente.
+model PartnerDeliveryLink {
+  id              String   @id @default(uuid())
+  companyId       String
+  partnerApiKeyId String
+  deliveryId      String   @unique
+  partnerSystem   String   @db.VarChar(40)
+  externalOrderId String   @db.VarChar(100)
+  /// Chave enviada opcionalmente no header Idempotency-Key.
+  idempotencyKey  String?  @db.VarChar(128)
+  /// SHA-256 do payload canônico normalizado (incluindo externalOrderId).
+  requestHash     String   @db.VarChar(64)
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  partnerApiKey PartnerApiKey @relation(fields: [partnerApiKeyId], references: [id], onDelete: Restrict)
+  delivery      Delivery      @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@unique([companyId, partnerSystem, externalOrderId], map: "partner_delivery_links_company_system_external_key")
+  @@unique([companyId, partnerSystem, idempotencyKey], map: "partner_delivery_links_company_system_idempotency_key")
+  @@index([companyId, createdAt])
+  @@index([partnerApiKeyId])
+  @@map("partner_delivery_links")
 }

@@ -1,7 +1,12 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AdminPlatformSettingsService } from '../admin/platform-settings/admin-platform-settings.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { ReturnNotSupportedError } from './pricing-calculator';
 import { PricingService } from './pricing.service';
 import { RainWeatherService } from '../weather/rain-weather.service';
 
@@ -10,6 +15,7 @@ describe('PricingService', () => {
   let prisma: {
     region: { findFirst: jest.Mock };
     pricingTable: { findFirst: jest.Mock };
+    serviceType: { findFirst: jest.Mock };
     surcharge: { findMany: jest.Mock };
   };
   let platformSettingsService: { get: jest.Mock };
@@ -19,6 +25,7 @@ describe('PricingService', () => {
     prisma = {
       region: { findFirst: jest.fn() },
       pricingTable: { findFirst: jest.fn() },
+      serviceType: { findFirst: jest.fn().mockResolvedValue({ id: 'st-1' }) },
       // Sem taxa adicional configurada, que e o estado padrao da operacao.
       surcharge: { findMany: jest.fn().mockResolvedValue([]) },
     };
@@ -304,5 +311,191 @@ describe('PricingService', () => {
     const result = await service.quote({ ...input, distanceKm: 0 });
 
     expect(result.subtotal).toBe(5);
+  });
+
+  describe('assertPriceable', () => {
+    it('aprova serviço ativo, tabela geral/personalizada, comissão e retorno configurado para Modo A e Modo B sem consultar taxas extras', async () => {
+      prisma.serviceType.findFirst.mockResolvedValue({ id: 'st-1' });
+      prisma.region.findFirst.mockResolvedValue({ id: 'region-1' });
+      prisma.pricingTable.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
+        companyId: null,
+        includedDistanceKm: { toString: () => '2' },
+        returnFee: { toString: () => '4.00' },
+        driverCommissionPercentage: null,
+      });
+      platformSettingsService.get.mockResolvedValue({ driverCommissionPercentage: 80 });
+
+      await expect(
+        service.assertPriceable({
+          companyId: 'company-1',
+          regionId: 'region-1',
+          serviceTypeId: 'st-1',
+          requiresReturn: false,
+        }),
+      ).resolves.toBeUndefined();
+
+      prisma.pricingTable.findFirst.mockResolvedValueOnce({
+        companyId: 'company-1',
+        includedDistanceKm: { toString: () => '1' },
+        returnFee: { toString: () => '4.00' },
+        driverCommissionPercentage: { toString: () => '75' },
+      });
+
+      await expect(
+        service.assertPriceable({
+          companyId: 'company-1',
+          regionId: 'region-1',
+          serviceTypeId: 'st-1',
+          requiresReturn: true,
+        }),
+      ).resolves.toBeUndefined();
+
+      expect(prisma.surcharge.findMany).not.toHaveBeenCalled();
+    });
+
+    it('rejeita serviço inexistente ou inativo com UnprocessableEntityException', async () => {
+      prisma.serviceType.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.assertPriceable({
+          companyId: 'company-1',
+          regionId: 'region-1',
+          serviceTypeId: 'st-inativo',
+          requiresReturn: false,
+        }),
+      ).rejects.toBeInstanceOf(UnprocessableEntityException);
+      expect(prisma.region.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('rejeita região inativa e tabela de preço inexistente', async () => {
+      prisma.region.findFirst.mockResolvedValue(null);
+      await expect(
+        service.assertPriceable({
+          companyId: 'company-1',
+          regionId: 'region-1',
+          serviceTypeId: 'st-1',
+          requiresReturn: false,
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      prisma.region.findFirst.mockResolvedValue({ id: 'region-1' });
+      prisma.pricingTable.findFirst.mockResolvedValue(null);
+      await expect(
+        service.assertPriceable({
+          companyId: 'company-1',
+          regionId: 'region-1',
+          serviceTypeId: 'st-1',
+          requiresReturn: false,
+        }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('rejeita comissão nula, negativa ou acima de 100%', async () => {
+      prisma.region.findFirst.mockResolvedValue({ id: 'region-1' });
+      prisma.pricingTable.findFirst.mockResolvedValue({
+        companyId: 'company-1',
+        includedDistanceKm: 0,
+        returnFee: 4,
+        driverCommissionPercentage: null,
+      });
+
+      platformSettingsService.get.mockResolvedValue({ driverCommissionPercentage: null });
+      await expect(
+        service.assertPriceable({
+          companyId: 'company-1',
+          regionId: 'region-1',
+          serviceTypeId: 'st-1',
+          requiresReturn: false,
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      prisma.pricingTable.findFirst.mockResolvedValue({
+        companyId: 'company-1',
+        includedDistanceKm: 0,
+        returnFee: 4,
+        driverCommissionPercentage: 105,
+      });
+      await expect(
+        service.assertPriceable({
+          companyId: 'company-1',
+          regionId: 'region-1',
+          serviceTypeId: 'st-1',
+          requiresReturn: false,
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      platformSettingsService.get.mockResolvedValue({ driverCommissionPercentage: -5 });
+      prisma.pricingTable.findFirst.mockResolvedValue({
+        companyId: 'company-1',
+        includedDistanceKm: 0,
+        returnFee: 4,
+        driverCommissionPercentage: null,
+      });
+      await expect(
+        service.assertPriceable({
+          companyId: 'company-1',
+          regionId: 'region-1',
+          serviceTypeId: 'st-1',
+          requiresReturn: false,
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('rejeita comissão fora da faixa [0, 100] e includedDistanceKm negativo diretamente em quote() antes de consultar taxas', async () => {
+      prisma.region.findFirst.mockResolvedValue({ id: 'region-1' });
+      prisma.pricingTable.findFirst.mockResolvedValue({
+        baseFee: { toString: () => '5' } as unknown as number,
+        includedDistanceKm: { toString: () => '0' } as unknown as number,
+        perKmFee: { toString: () => '1.5' } as unknown as number,
+        minimumFee: null,
+        returnFee: null,
+        companyId: 'company-1',
+        driverCommissionPercentage: { toString: () => '-1' } as unknown as number,
+      });
+      await expect(service.quote(input)).rejects.toBeInstanceOf(ConflictException);
+
+      prisma.pricingTable.findFirst.mockResolvedValue({
+        baseFee: { toString: () => '5' } as unknown as number,
+        includedDistanceKm: { toString: () => '0' } as unknown as number,
+        perKmFee: { toString: () => '1.5' } as unknown as number,
+        minimumFee: null,
+        returnFee: null,
+        companyId: 'company-1',
+        driverCommissionPercentage: { toString: () => '101' } as unknown as number,
+      });
+      await expect(service.quote(input)).rejects.toBeInstanceOf(ConflictException);
+
+      prisma.pricingTable.findFirst.mockResolvedValue({
+        baseFee: { toString: () => '5' } as unknown as number,
+        includedDistanceKm: { toString: () => '-0.5' } as unknown as number,
+        perKmFee: { toString: () => '1.5' } as unknown as number,
+        minimumFee: null,
+        returnFee: null,
+        companyId: 'company-1',
+        driverCommissionPercentage: null,
+      });
+      platformSettingsService.get.mockResolvedValue({ driverCommissionPercentage: 80 });
+      await expect(service.quote(input)).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.surcharge.findMany).not.toHaveBeenCalled();
+    });
+
+    it('rejeita retorno solicitado quando a tabela aplicável não possui returnFee', async () => {
+      prisma.region.findFirst.mockResolvedValue({ id: 'region-1' });
+      prisma.pricingTable.findFirst.mockResolvedValue({
+        companyId: 'company-1',
+        includedDistanceKm: 0,
+        returnFee: null,
+        driverCommissionPercentage: 80,
+      });
+
+      await expect(
+        service.assertPriceable({
+          companyId: 'company-1',
+          regionId: 'region-1',
+          serviceTypeId: 'st-1',
+          requiresReturn: true,
+        }),
+      ).rejects.toBeInstanceOf(ReturnNotSupportedError);
+    });
   });
 });

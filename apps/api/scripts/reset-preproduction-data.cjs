@@ -287,6 +287,7 @@ async function collectSnapshot(db) {
     deliveryAddresses,
     deliveryStatusHistory,
     deliveryOffers,
+    partnerDeliveryLinks,
     invoices,
     invoicePaymentNotices,
     invoiceStatusHistory,
@@ -326,6 +327,16 @@ async function collectSnapshot(db) {
     db.deliveryOffer.findMany({
       orderBy: { id: 'asc' },
       select: { id: true, deliveryId: true, response: true, respondedAt: true },
+    }),
+    db.partnerDeliveryLink.findMany({
+      orderBy: { id: 'asc' },
+      select: {
+        id: true,
+        deliveryId: true,
+        partnerApiKeyId: true,
+        partnerSystem: true,
+        externalOrderId: true,
+      },
     }),
     db.invoice.findMany({
       orderBy: { id: 'asc' },
@@ -431,6 +442,7 @@ async function collectSnapshot(db) {
     deliveryAddresses,
     deliveryStatusHistory,
     deliveryOffers,
+    partnerDeliveryLinks,
     invoices,
     invoicePaymentNotices,
     invoiceStatusHistory,
@@ -454,6 +466,7 @@ function snapshotSummary(snapshot) {
     deliveryAddresses: snapshot.deliveryAddresses.length,
     deliveryStatusHistory: snapshot.deliveryStatusHistory.length,
     deliveryOffers: snapshot.deliveryOffers.length,
+    partnerDeliveryLinks: snapshot.partnerDeliveryLinks.length,
     invoices: snapshot.invoices.length,
     invoicesByStatus: groupedCount(snapshot.invoices, 'status'),
     invoicePaymentNotices: snapshot.invoicePaymentNotices.length,
@@ -485,6 +498,7 @@ async function preservedCounts(db) {
     pricingTables,
     surcharges,
     deviceTokens,
+    partnerApiKeys,
   ] = await Promise.all([
     db.user.count(),
     db.company.count(),
@@ -494,6 +508,7 @@ async function preservedCounts(db) {
     db.pricingTable.count(),
     db.surcharge.count(),
     db.deviceToken.count(),
+    db.partnerApiKey.count(),
   ]);
   return {
     users,
@@ -504,6 +519,7 @@ async function preservedCounts(db) {
     pricingTables,
     surcharges,
     deviceTokens,
+    partnerApiKeys,
   };
 }
 
@@ -624,6 +640,7 @@ async function verifyDatabaseReset(db) {
     addresses,
     statusHistory,
     offers,
+    partnerDeliveryLinks,
     invoices,
     invoiceNotices,
     invoiceHistory,
@@ -640,6 +657,7 @@ async function verifyDatabaseReset(db) {
     db.deliveryAddress.count(),
     db.deliveryStatusHistory.count(),
     db.deliveryOffer.count(),
+    db.partnerDeliveryLink.count(),
     db.invoice.count(),
     db.invoicePaymentNotice.count(),
     db.invoiceStatusHistory.count(),
@@ -669,6 +687,7 @@ async function verifyDatabaseReset(db) {
     addresses,
     statusHistory,
     offers,
+    partnerDeliveryLinks,
     invoices,
     invoiceNotices,
     invoiceHistory,
@@ -746,6 +765,10 @@ async function executeDatabaseReset(prisma, expectedFingerprint, resetDeliveryNu
       deleted.deliveryAddresses = await deleteByIds(
         db.deliveryAddress,
         ids(snapshot.deliveryAddresses),
+      );
+      deleted.partnerDeliveryLinks = await deleteByIds(
+        db.partnerDeliveryLink,
+        ids(snapshot.partnerDeliveryLinks),
       );
       deleted.notifications = await deleteByIds(db.notification, ids(snapshot.notifications));
       deleted.administrativeAudits = await deleteByIds(
@@ -1047,15 +1070,20 @@ module.exports = {
   CONFIRMATION_TEXT,
   assertDatabaseExecutionGuards,
   assertRedisExecutionGuards,
+  collectSnapshot,
   databaseTarget,
+  executeDatabaseReset,
   executeRedisReset,
   parseArgs,
+  preservedCounts,
   redisConnectionOptions,
   redisSnapshot,
   redisSnapshotFingerprint,
   redisTargetIdentity,
   snapshotFingerprint,
+  snapshotSummary,
   stableStringify,
+  verifyDatabaseReset,
 };
 
 if (require.main === module) {

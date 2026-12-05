@@ -1,7 +1,16 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { AdminPlatformSettingsService } from '../admin/platform-settings/admin-platform-settings.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { calculatePricing, type PricingCalculatorResult } from './pricing-calculator';
+import {
+  calculatePricing,
+  ReturnNotSupportedError,
+  type PricingCalculatorResult,
+} from './pricing-calculator';
 import { isSurchargeActiveAt } from './surcharge-window';
 import { RainWeatherService } from '../weather/rain-weather.service';
 
@@ -33,6 +42,13 @@ export interface PricingQuoteInput {
   at?: Date;
 }
 
+export interface PricingAssertPriceableInput {
+  companyId: string;
+  regionId: string;
+  serviceTypeId: string;
+  requiresReturn: boolean;
+}
+
 @Injectable()
 export class PricingService {
   constructor(
@@ -42,6 +58,54 @@ export class PricingService {
   ) {}
 
   async quote(input: PricingQuoteInput): Promise<PricingCalculatorResult> {
+    const { region, pricingTable, driverCommissionPercentage } =
+      await this.resolvePricingContext(input);
+
+    const surcharge = await this.resolveSurcharge(region.id, input.at ?? new Date());
+
+    return calculatePricing({
+      distanceKm: input.distanceKm,
+      baseFee: Number(pricingTable.baseFee),
+      includedDistanceKm: Number(pricingTable.includedDistanceKm),
+      perKmFee: Number(pricingTable.perKmFee),
+      minimumFee: pricingTable.minimumFee === null ? null : Number(pricingTable.minimumFee),
+      returnFee: pricingTable.returnFee === null ? null : Number(pricingTable.returnFee),
+      requiresReturn: input.requiresReturn,
+      driverCommissionPercentage,
+      surcharge,
+    });
+  }
+
+  /**
+   * Garante antes da criação que a entrega poderá ser precificada pela regra real do sistema,
+   * tanto no Modo A quanto no Modo B (em que o preço só será calculado na conclusão pelo GPS).
+   */
+  async assertPriceable(input: PricingAssertPriceableInput): Promise<void> {
+    const serviceType = await this.prisma.serviceType.findFirst({
+      where: { id: input.serviceTypeId, active: true },
+      select: { id: true },
+    });
+    if (!serviceType) {
+      throw new UnprocessableEntityException(
+        'A modalidade de entrega selecionada não existe ou está inativa.',
+      );
+    }
+
+    const { pricingTable } = await this.resolvePricingContext(input);
+
+    if (
+      input.requiresReturn &&
+      (pricingTable.returnFee === null || pricingTable.returnFee === undefined)
+    ) {
+      throw new ReturnNotSupportedError();
+    }
+  }
+
+  private async resolvePricingContext(input: {
+    companyId: string;
+    regionId: string;
+    serviceTypeId: string;
+  }) {
     // A região vem de quem cota e é conferida aqui. Uma praça desativada precisa
     // interromper a cotação com mensagem própria: cair para outra região seria cobrar
     // o cliente por uma tabela que não é a dele.
@@ -98,19 +162,24 @@ export class PricingService {
       driverCommissionPercentage = settings.driverCommissionPercentage;
     }
 
-    const surcharge = await this.resolveSurcharge(region.id, input.at ?? new Date());
+    if (
+      !Number.isFinite(driverCommissionPercentage) ||
+      driverCommissionPercentage < 0 ||
+      driverCommissionPercentage > 100
+    ) {
+      throw new ConflictException('A divisão entregador/plataforma configurada é inválida.');
+    }
 
-    return calculatePricing({
-      distanceKm: input.distanceKm,
-      baseFee: Number(pricingTable.baseFee),
-      includedDistanceKm: Number(pricingTable.includedDistanceKm),
-      perKmFee: Number(pricingTable.perKmFee),
-      minimumFee: pricingTable.minimumFee === null ? null : Number(pricingTable.minimumFee),
-      returnFee: pricingTable.returnFee === null ? null : Number(pricingTable.returnFee),
-      requiresReturn: input.requiresReturn,
+    const includedDistanceKm = Number(pricingTable.includedDistanceKm);
+    if (!Number.isFinite(includedDistanceKm) || includedDistanceKm < 0) {
+      throw new ConflictException('A distância incluída da tabela de preços é inválida.');
+    }
+
+    return {
+      region,
+      pricingTable,
       driverCommissionPercentage,
-      surcharge,
-    });
+    };
   }
 
   /**

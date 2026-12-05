@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { UnauthorizedException, UnprocessableEntityException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import type { Queue } from 'bullmq';
 import type { ConfigService } from '@nestjs/config';
@@ -38,25 +38,45 @@ describe('AiqfomeWebhookService', () => {
     const prisma = {
       integration: {
         findFirst: jest.fn().mockResolvedValue({ id: integrationId, config: webhookConfig }),
+        update: jest.fn().mockResolvedValue({ id: integrationId }),
       },
       integrationInboundEvent: {
         create: jest.fn().mockResolvedValue({ id: 'event-1', status: 'RECEIVED', attempts: 0 }),
         findUniqueOrThrow: jest.fn(),
+        findUnique: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        update: jest.fn().mockResolvedValue({ id: 'event-1' }),
         findMany: jest.fn().mockResolvedValue([]),
       },
+      platformSettings: {
+        findUnique: jest.fn().mockResolvedValue({ aiqfomeDispatchDelayMinutes: 10 }),
+      },
+      $transaction: jest.fn().mockResolvedValue([]),
+    };
+    const tokenService = {
+      executeWithAccessToken: jest.fn(),
+    };
+    const client = {
+      getOrder: jest.fn(),
+    };
+    const deliveriesService = {
+      createFromIntegration: jest.fn(),
+      cancelFromIntegration: jest.fn(),
     };
     const queue = { add: jest.fn().mockResolvedValue(undefined) };
     return {
       service: new AiqfomeWebhookService(
         prisma as unknown as PrismaService,
         {} as ConfigService,
-        {} as AiqfomeClient,
-        {} as AiqfomeTokenService,
-        {} as DeliveriesService,
+        client as unknown as AiqfomeClient,
+        tokenService as unknown as AiqfomeTokenService,
+        deliveriesService as unknown as DeliveriesService,
         queue as unknown as Queue,
       ),
       prisma,
+      tokenService,
+      client,
+      deliveriesService,
       queue,
     };
   }
@@ -114,5 +134,145 @@ describe('AiqfomeWebhookService', () => {
       { eventId: 'event-pendente' },
       expect.objectContaining({ jobId: 'aiqfome-inbound-event-pendente-3' }),
     );
+  });
+
+  describe('process() inbound (regressão Etapa 3.4B)', () => {
+    const aiqfomeOrder = {
+      data: {
+        id: '68670787',
+        is_cancelled: false,
+        is_delivered: false,
+        is_pickup: false,
+        is_aiqentrega_delivery: false,
+        is_scheduled: false,
+        store: { id: '54044' },
+        payment_method: { name: 'Dinheiro', pre_paid: false, change: 50 },
+        order_observations: 'Sem cebola',
+        user: {
+          name: 'João',
+          surname: 'Silva',
+          mobile_phone: '33999112233',
+          address: {
+            street_name: 'Rua Central',
+            number: '150',
+            complement: 'Casa',
+            city_name: 'Lajinha',
+            state_uf: 'MG',
+            zip_code: '36980000',
+            reference: 'Esquina',
+            latitude: -20.15,
+            longitude: -41.62,
+          },
+        },
+      },
+    };
+
+    it('processa new-order chamando createFromIntegration(), vinculando entrega e finalizando em PROCESSED', async () => {
+      const { service, prisma, tokenService, client, deliveriesService } = subject();
+      prisma.integrationInboundEvent.updateMany.mockResolvedValue({ count: 1 });
+      prisma.integrationInboundEvent.findUnique.mockResolvedValue({
+        id: 'event-1',
+        integrationId,
+        eventType: 'new-order',
+        externalOrderId: '68670787',
+        storeId: '54044',
+        receivedAt: new Date('2026-08-28T12:00:00.000Z'),
+        payload: { timestamp: '2026-08-28 09:00:00' },
+        integration: { id: integrationId, companyId: 'company-1', config: webhookConfig },
+      });
+      tokenService.executeWithAccessToken.mockImplementation(
+        async (_id: string, cb: (tok: string) => unknown) => cb('access-token'),
+      );
+      client.getOrder.mockResolvedValue(aiqfomeOrder);
+      deliveriesService.createFromIntegration.mockResolvedValue({ id: 'del-aiq-1' });
+
+      await expect(service.process('event-1')).resolves.toBeUndefined();
+
+      expect(deliveriesService.createFromIntegration).toHaveBeenCalledWith(
+        'company-1',
+        integrationId,
+        '68670787',
+        expect.objectContaining({
+          serviceTypeId: webhookConfig.serviceTypeId,
+          requiresReturn: true,
+        }),
+      );
+      expect(prisma.integrationInboundEvent.update).toHaveBeenLastCalledWith({
+        where: { id: 'event-1' },
+        data: {
+          status: 'PROCESSED',
+          errorCode: null,
+          processedAt: expect.any(Date),
+        },
+      });
+    });
+
+    it('classifica evento como REVIEW sem retry quando createFromIntegration() lança UnprocessableEntityException de ReturnNotSupportedError', async () => {
+      const { service, prisma, tokenService, client, deliveriesService } = subject();
+      prisma.integrationInboundEvent.updateMany.mockResolvedValue({ count: 1 });
+      prisma.integrationInboundEvent.findUnique.mockResolvedValue({
+        id: 'event-2',
+        integrationId,
+        eventType: 'new-order',
+        externalOrderId: '68670787',
+        storeId: '54044',
+        receivedAt: new Date('2026-08-28T12:00:00.000Z'),
+        payload: { timestamp: '2026-08-28 09:00:00' },
+        integration: { id: integrationId, companyId: 'company-1', config: webhookConfig },
+      });
+      tokenService.executeWithAccessToken.mockImplementation(
+        async (_id: string, cb: (tok: string) => unknown) => cb('access-token'),
+      );
+      client.getOrder.mockResolvedValue(aiqfomeOrder);
+      deliveriesService.createFromIntegration.mockRejectedValue(
+        new UnprocessableEntityException({
+          message: 'Retorno não suportado pela tabela.',
+          code: 'RETURN_NOT_SUPPORTED',
+        }),
+      );
+
+      await expect(service.process('event-2')).resolves.toBeUndefined();
+
+      expect(prisma.integrationInboundEvent.update).toHaveBeenLastCalledWith({
+        where: { id: 'event-2' },
+        data: {
+          status: 'REVIEW',
+          errorCode: 'UnprocessableEntityException',
+          processedAt: expect.any(Date),
+        },
+      });
+    });
+
+    it('processa cancel-order encaminhando REVIEW quando cancelFromIntegration() retorna REVIEW', async () => {
+      const { service, prisma, deliveriesService } = subject();
+      prisma.integrationInboundEvent.updateMany.mockResolvedValue({ count: 1 });
+      prisma.integrationInboundEvent.findUnique.mockResolvedValue({
+        id: 'event-3',
+        integrationId,
+        eventType: 'cancel-order',
+        externalOrderId: '68670787',
+        storeId: '54044',
+        receivedAt: new Date('2026-08-28T12:00:00.000Z'),
+        payload: { reason: 'Cancelado apos aceite' },
+        integration: { id: integrationId, companyId: 'company-1', config: webhookConfig },
+      });
+      deliveriesService.cancelFromIntegration.mockResolvedValue('REVIEW');
+
+      await expect(service.process('event-3')).resolves.toBeUndefined();
+
+      expect(deliveriesService.cancelFromIntegration).toHaveBeenCalledWith(
+        integrationId,
+        '68670787',
+        'Cancelado apos aceite',
+      );
+      expect(prisma.integrationInboundEvent.update).toHaveBeenLastCalledWith({
+        where: { id: 'event-3' },
+        data: {
+          status: 'REVIEW',
+          errorCode: 'CANCEL_AFTER_ACCEPTANCE',
+          processedAt: expect.any(Date),
+        },
+      });
+    });
   });
 });
