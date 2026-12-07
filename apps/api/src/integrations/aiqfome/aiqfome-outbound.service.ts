@@ -2,6 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import type { IntegrationLogisticAction } from '@prisma/client';
 import type { Queue } from 'bullmq';
+import { isBackgroundJobsEnabled, isSandboxEnvironment } from '../../common/runtime-environment';
 import { PrismaService } from '../../prisma/prisma.service';
 import { INTEGRATION_OUTBOUND_QUEUE } from '../integration-events.module';
 import { AiqfomeClient, AiqfomeProviderError } from './aiqfome-client';
@@ -22,6 +23,7 @@ export class AiqfomeOutboundService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    if (!isBackgroundJobsEnabled()) return;
     await this.queue.add(
       SCAN_INTEGRATION_OUTBOX_JOB,
       {},
@@ -36,6 +38,7 @@ export class AiqfomeOutboundService implements OnModuleInit {
   }
 
   async enqueuePending(): Promise<void> {
+    if (isSandboxEnvironment()) return;
     await this.webhookService.reconcileConfiguredIntegrations();
     const staleBefore = new Date(Date.now() - 10 * 60_000);
     await this.prisma.integrationOutboundEvent.updateMany({
@@ -67,6 +70,7 @@ export class AiqfomeOutboundService implements OnModuleInit {
   }
 
   async send(eventId: string): Promise<void> {
+    if (isSandboxEnvironment()) return;
     const claimed = await this.prisma.integrationOutboundEvent.updateMany({
       where: {
         id: eventId,

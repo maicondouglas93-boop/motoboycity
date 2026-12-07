@@ -20,6 +20,7 @@ import { DispatchService } from '../../dispatch/dispatch.service';
 import { FinanceLedgerService } from '../../finance/finance-ledger.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { IntegrationOutboxRecorder } from '../../integrations/integration-outbox-recorder.service';
+import { assertNotSandboxOperation } from '../../common/runtime-environment';
 import { PricingService } from '../../pricing/pricing.service';
 
 /**
@@ -126,6 +127,7 @@ export class AdminDeliveriesService {
     deliveryId: string,
     payload: ReassignDriverPayload,
   ): Promise<DeliveryDetail> {
+    assertNotSandboxOperation('dispatch-reassign-driver');
     const delivery = await this.prisma.delivery.findUnique({ where: { id: deliveryId } });
     if (!delivery) {
       throw new NotFoundException('Pedido não encontrado.');

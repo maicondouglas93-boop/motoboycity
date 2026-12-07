@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import Redis from 'ioredis';
 import { buildRedisConnectionOptions } from '../common/redis-connection';
+import { isRedisEnabled } from '../common/runtime-environment';
 import { AdminPlatformSettingsModule } from '../admin/platform-settings/admin-platform-settings.module';
 import { DispatchModule } from '../dispatch/dispatch.module';
 import { FinanceModule } from '../finance/finance.module';
@@ -35,10 +36,12 @@ import { IntegrationEventsModule } from '../integrations/integration-events.modu
       // tentativa por comando. O valor reservado e conforto — esperar o Redis
       // voltar nao pode segurar a entrega do motoboy.
       useFactory: () =>
-        new Redis({
-          ...buildRedisConnectionOptions(),
-          maxRetriesPerRequest: 1,
-        }),
+        isRedisEnabled()
+          ? new Redis({
+              ...buildRedisConnectionOptions(),
+              maxRetriesPerRequest: 1,
+            })
+          : null,
     },
   ],
   exports: [DeliveriesService],

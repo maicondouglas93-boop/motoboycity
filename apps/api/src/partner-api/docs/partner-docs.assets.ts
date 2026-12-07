@@ -209,10 +209,22 @@ body {
 }
 `;
 
-export function renderPartnerDocsHtml(options: { tryItOutEnabled: boolean }): string {
+export function renderPartnerDocsHtml(options: {
+  tryItOutEnabled: boolean;
+  sandbox?: boolean;
+}): string {
+  const sandbox = options.sandbox === true;
   const modeLabel = options.tryItOutEnabled
     ? 'Try it out habilitado (ambiente não produtivo)'
     : 'Somente leitura (Try it out desativado)';
+  const sandboxBadge = sandbox
+    ? '\n            <span class="mbc-badge mbc-badge-mode">AMBIENTE SANDBOX (TESTES)</span>'
+    : '';
+  const sandboxBanner = sandbox
+    ? `\n      <div class="mbc-notice">
+        <strong>AMBIENTE SANDBOX:</strong> Entregas criadas aqui são fictícias e não acionam motoboys, cobranças ou notificações reais. Utilize apenas chaves de teste (<code>mbc_test_...</code>).
+      </div>`
+    : '';
 
   const noticeText = options.tryItOutEnabled
     ? 'Autenticação exclusiva servidor-para-servidor via <code>Authorization: Bearer &lt;SUA_API_KEY&gt;</code> ou <code>X-API-Key</code>. Nunca utilize credenciais reais em navegador ou ambiente público.'
@@ -238,7 +250,7 @@ export function renderPartnerDocsHtml(options: { tryItOutEnabled: boolean }): st
             <span class="mbc-brand-name">Motoboy City</span>
             <span class="mbc-badge">v1.0.0</span>
             <span class="mbc-badge mbc-badge-spec">OpenAPI 3.1.0</span>
-            <span class="mbc-badge mbc-badge-mode">${modeLabel}</span>
+            <span class="mbc-badge mbc-badge-mode">${modeLabel}</span>${sandboxBadge}
           </div>
           <h1 class="mbc-title">Partner API</h1>
           <p class="mbc-subtitle">
@@ -252,7 +264,7 @@ export function renderPartnerDocsHtml(options: { tryItOutEnabled: boolean }): st
         </div>
       </div>
     </header>
-    <main class="mbc-main">
+    <main class="mbc-main">${sandboxBanner}
       <div class="mbc-notice">
         <strong>Integração B2B (<code>/partner/v1</code>):</strong> ${noticeText}
       </div>

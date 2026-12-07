@@ -145,4 +145,33 @@ describe('PartnerRateLimitService', () => {
     await service.onModuleDestroy();
     expect(redis.disconnect).toHaveBeenCalledTimes(1);
   });
+
+  it('opera em memória com PARTNER_API_REDIS=null no modo Sandbox sem Redis externo', async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [PartnerRateLimitService, { provide: PARTNER_API_REDIS, useValue: null }],
+    }).compile();
+
+    const sandboxService = module.get(PartnerRateLimitService);
+    await sandboxService.onModuleInit();
+
+    const first = await sandboxService.consumeApiKeyQuota('sandbox-key', 2);
+    const second = await sandboxService.consumeApiKeyQuota('sandbox-key', 2);
+    const exceeded = await sandboxService.consumeApiKeyQuota('sandbox-key', 2);
+    expect(first).toMatchObject({ allowed: true, limit: 2, remaining: 1 });
+    expect(second).toMatchObject({ allowed: true, limit: 2, remaining: 0 });
+    expect(exceeded.allowed).toBe(false);
+
+    expect(await sandboxService.checkAuthFailureLimit('203.0.113.10')).toEqual({
+      blocked: false,
+      retryAfterSeconds: 0,
+    });
+    for (let i = 0; i < 20; i += 1) {
+      await sandboxService.recordAuthFailure('203.0.113.10');
+    }
+    expect(await sandboxService.checkAuthFailureLimit('203.0.113.10')).toMatchObject({
+      blocked: true,
+    });
+
+    await expect(sandboxService.onModuleDestroy()).resolves.toBeUndefined();
+  });
 });

@@ -1,14 +1,16 @@
 import { Injectable } from '@nestjs/common';
+import { isRedisEnabled } from '../common/runtime-environment';
 import { LiveDriverPresenceService } from '../live-presence/live-driver-presence.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 type DependencyStatus = 'ok' | 'error';
+type RedisDependencyStatus = DependencyStatus | 'disabled';
 
 export interface ReadinessResponse {
   status: 'ready' | 'not_ready';
   checks: {
     postgres: DependencyStatus;
-    redis: DependencyStatus;
+    redis: RedisDependencyStatus;
   };
 }
 
@@ -31,6 +33,14 @@ export class HealthService {
   ) {}
 
   async ready(): Promise<ReadinessResponse> {
+    if (!isRedisEnabled()) {
+      const postgres = await this.check(() => this.prisma.$queryRaw`SELECT 1`);
+      return {
+        status: postgres === 'ok' ? 'ready' : 'not_ready',
+        checks: { postgres, redis: 'disabled' },
+      };
+    }
+
     const [postgres, redis] = await Promise.all([
       this.check(() => this.prisma.$queryRaw`SELECT 1`),
       this.check(() => this.livePresence.ping()),

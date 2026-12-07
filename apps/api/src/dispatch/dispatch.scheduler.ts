@@ -1,6 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import type { Queue } from 'bullmq';
+import { isBackgroundJobsEnabled } from '../common/runtime-environment';
 import { DISPATCH_QUEUE, SWEEP_DISPATCH_JOB } from './dispatch.service';
 
 /**
@@ -17,6 +18,7 @@ export class DispatchScheduler implements OnModuleInit {
   constructor(@InjectQueue(DISPATCH_QUEUE) private readonly queue: Queue) {}
 
   async onModuleInit(): Promise<void> {
+    if (!isBackgroundJobsEnabled()) return;
     await this.queue.upsertJobScheduler(
       'dispatch-sweep-every-minute',
       { every: 60_000 },

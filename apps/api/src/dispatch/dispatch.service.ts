@@ -26,6 +26,10 @@ import {
   type RefusalKind,
 } from '../driver-punishment/driver-punishment.service';
 import { DriverScheduleService } from '../driver-schedule/driver-schedule.service';
+import {
+  assertNotSandboxOperation,
+  isSandboxEnvironment,
+} from '../common/runtime-environment';
 
 export const DISPATCH_QUEUE = 'dispatch';
 export const OFFER_EXPIRE_JOB = 'offer-expire';
@@ -109,6 +113,7 @@ export class DispatchService {
   }
 
   async scheduleActivation(deliveryId: string, scheduledAt: Date): Promise<void> {
+    if (isSandboxEnvironment()) return;
     const delayMs = Math.max(0, scheduledAt.getTime() - Date.now());
     await this.dispatchQueue.add(
       ACTIVATE_SCHEDULED_JOB,
@@ -166,6 +171,7 @@ export class DispatchService {
     driverId: string,
     deadlineAt: Date | null,
   ): Promise<void> {
+    if (isSandboxEnvironment()) return;
     await this.schedulePickupExpiry(deliveryId, driverId, deadlineAt);
   }
 
@@ -190,6 +196,7 @@ export class DispatchService {
     expectedDriverId: string,
     expectedDeadlineAt: string,
   ): Promise<void> {
+    if (isSandboxEnvironment()) return;
     const deadlineAt = new Date(expectedDeadlineAt);
     if (Number.isNaN(deadlineAt.getTime())) {
       this.logger.warn(`Prazo de coleta invalido no job do pedido ${deliveryId}.`);
@@ -308,6 +315,7 @@ export class DispatchService {
     deliveryId: string,
     options?: { excludeDriverIds?: string[] },
   ): Promise<void> {
+    if (isSandboxEnvironment()) return;
     const delivery = await this.prisma.delivery.findUnique({
       where: { id: deliveryId },
       include: {
@@ -516,6 +524,7 @@ export class DispatchService {
     driverId: string,
     audit: { adminId: string; adminName: string; reason: string },
   ): Promise<AdminTargetedDispatchResult> {
+    assertNotSandboxOperation('dispatch-reoffer-driver');
     const delivery = await this.prisma.delivery.findUnique({
       where: { id: deliveryId },
       include: {
@@ -715,6 +724,7 @@ export class DispatchService {
    * cada um — chamado quando um motoboy fica disponível, já que não dá
    * pra saber de antemão qual pedido (se algum) ele deveria pegar. */
   async dispatchAvailableDeliveries(): Promise<void> {
+    if (isSandboxEnvironment()) return;
     const candidates = await this.prisma.delivery.findMany({
       where: { status: 'AWAITING_DRIVER', company: { status: 'ACTIVE' } },
       orderBy: { createdAt: 'asc' },
@@ -744,6 +754,7 @@ export class DispatchService {
    * antes de agir, entao rodar duas vezes junto nao duplica nada.
    */
   async sweepStuckDeliveries(): Promise<void> {
+    if (isSandboxEnvironment()) return;
     const agora = new Date();
     const agendados = await this.prisma.delivery.findMany({
       where: { status: 'SCHEDULED', company: { status: 'ACTIVE' } },
@@ -833,6 +844,7 @@ export class DispatchService {
   /** Fim de uma punicao: varre a fila, que pode ter ficado parada por falta de
    * motoboy elegivel enquanto ele estava fora. */
   async handlePunishmentExpired(): Promise<void> {
+    if (isSandboxEnvironment()) return;
     await this.dispatchAvailableDeliveries();
   }
 
@@ -860,6 +872,7 @@ export class DispatchService {
    * puniria o motoboy por uma decisao que nao foi dele.
    */
   async handleOfferExpired(offerId: string, options?: { punish?: boolean }): Promise<void> {
+    if (isSandboxEnvironment()) return;
     const punish = options?.punish ?? true;
     const offer = await this.prisma.deliveryOffer.findUnique({ where: { id: offerId } });
     if (!offer) {
@@ -937,6 +950,7 @@ export class DispatchService {
    * chamado durante esse tempo, mesmo havendo motoboy livre.
    */
   async releasePendingOffersForDriver(driverId: string, companyId?: string): Promise<number> {
+    if (isSandboxEnvironment()) return 0;
     const pending = await this.prisma.deliveryOffer.findMany({
       where: {
         driverId,
@@ -972,6 +986,7 @@ export class DispatchService {
   }
 
   async handleScheduledActivation(deliveryId: string): Promise<void> {
+    if (isSandboxEnvironment()) return;
     await this.activateScheduled(deliveryId, null);
   }
 
@@ -993,6 +1008,7 @@ export class DispatchService {
     deliveryId: string,
     actor: { userId: string; note: string },
   ): Promise<boolean> {
+    assertNotSandboxOperation('dispatch-release-scheduled');
     const ativado = await this.activateScheduled(deliveryId, actor);
     if (ativado) {
       await this.cancelScheduledActivation(deliveryId).catch((error: unknown) => {
@@ -1107,6 +1123,7 @@ export class DispatchService {
   }
 
   async cancelScheduledActivation(deliveryId: string): Promise<void> {
+    if (isSandboxEnvironment()) return;
     await this.dispatchQueue.remove(activateJobId(deliveryId));
   }
 
@@ -1116,6 +1133,7 @@ export class DispatchService {
    * mas semanticamente é o mesmo "essa oferta não vale mais"), cancela o
    * timeout agendado e avisa o motoboy. */
   async cancelPendingOfferForDelivery(deliveryId: string): Promise<void> {
+    if (isSandboxEnvironment()) return;
     const pendingOffer = await this.prisma.deliveryOffer.findFirst({
       where: { deliveryId, response: 'PENDING' },
     });
@@ -1150,6 +1168,7 @@ export class DispatchService {
     driverId: string,
     respondingUserId: string,
   ): Promise<AcceptOfferResult> {
+    assertNotSandboxOperation('dispatch-accept-offer');
     const offer = await this.prisma.deliveryOffer.findUnique({ where: { id: offerId } });
     if (!offer) {
       throw new NotFoundException('Oferta não encontrada.');
@@ -1256,6 +1275,7 @@ export class DispatchService {
    * job de expiração, então já cancela o job de expiração que não é mais
    * necessário e tenta despachar pro próximo da fila imediatamente. */
   async declineOffer(offerId: string, driverId: string): Promise<void> {
+    assertNotSandboxOperation('dispatch-decline-offer');
     const offer = await this.prisma.deliveryOffer.findUnique({ where: { id: offerId } });
     if (!offer) {
       throw new NotFoundException('Oferta não encontrada.');
@@ -1746,6 +1766,7 @@ export class DispatchService {
    * deixar uma oferta expirar as 11h nao e recusar aquele pedido para sempre.
    */
   async listAvailableForDriver(driverId: string) {
+    if (isSandboxEnvironment()) return [];
     const driver = await this.prisma.driver.findUnique({
       where: { id: driverId },
       include: { serviceTypes: { select: { serviceTypeId: true } } },
@@ -1852,6 +1873,7 @@ export class DispatchService {
     driverId: string,
     claimingUserId: string,
   ): Promise<AcceptOfferResult> {
+    assertNotSandboxOperation('dispatch-claim-delivery');
     const alvo = await this.prisma.delivery.findUnique({
       where: { id: deliveryId },
       include: { company: { select: { regionId: true, status: true } } },
@@ -2084,6 +2106,7 @@ export class DispatchService {
     reason: string,
     actingUserId: string,
   ): Promise<{ deliveryId: string; displayNumber: number; returnedCount: number }> {
+    assertNotSandboxOperation('dispatch-return-to-queue');
     const alvo = await this.prisma.delivery.findUnique({ where: { id: deliveryId } });
     if (!alvo) {
       throw new NotFoundException('Pedido não encontrado.');
@@ -2167,6 +2190,7 @@ export class DispatchService {
    * corria.
    */
   async findPendingOfferForDriver(driverId: string): Promise<DeliveryOfferPayload | null> {
+    if (isSandboxEnvironment()) return null;
     const offer = await this.prisma.deliveryOffer.findFirst({
       where: { driverId, response: 'PENDING' },
       orderBy: { offeredAt: 'desc' },

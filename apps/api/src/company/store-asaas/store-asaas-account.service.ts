@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import type { ContaAsaasDaLoja } from '@motoboycity/types';
 import { FORMAS_DE_PAGAMENTO_ONLINE, type StoreAsaasAccountPayload } from '@motoboycity/validation';
+import { assertNotSandboxOperation } from '../../common/runtime-environment';
 import { Prisma, type StoreAsaasAccount, type User } from '@prisma/client';
 import { AsaasProviderError, type AsaasCredential } from '../../finance/asaas/asaas.client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -62,6 +63,7 @@ export class StoreAsaasAccountService {
   }
 
   async conectar(user: User, payload: StoreAsaasAccountPayload): Promise<ContaAsaasDaLoja> {
+    assertNotSandboxOperation('store-asaas-account');
     const companyId = await this.catalogo.resolveCompanyId(user);
     if (!this.segredos.disponivel()) {
       throw new ServiceUnavailableException({
@@ -137,6 +139,7 @@ export class StoreAsaasAccountService {
    * oferecer na hora.
    */
   async desconectar(user: User): Promise<ContaAsaasDaLoja> {
+    assertNotSandboxOperation('store-asaas-account');
     const companyId = await this.catalogo.resolveCompanyId(user);
     const conta = await this.prisma.storeAsaasAccount.findUnique({ where: { companyId } });
     if (!conta) return { conectada: false };

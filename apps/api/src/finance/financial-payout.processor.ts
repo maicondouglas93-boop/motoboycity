@@ -1,6 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
+import { isSandboxEnvironment } from '../common/runtime-environment';
 import { FinancialPayoutService } from './financial-payout.service';
 import { InvoiceService } from './invoice.service';
 import {
@@ -23,6 +24,7 @@ export class FinancialPayoutProcessor extends WorkerHost {
   }
 
   async process(job: Job): Promise<void> {
+    if (isSandboxEnvironment()) return;
     if (job.name === RELEASE_DRIVER_REPASSES_JOB) {
       // Além de liberar os vencidos, reconcilia `releaseAt` com o dia atual da
       // plataforma. Assim uma troca feita pelo ADM alcança créditos que já

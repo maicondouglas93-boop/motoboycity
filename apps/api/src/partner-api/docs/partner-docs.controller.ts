@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
+import { isSandboxEnvironment } from '../../common/runtime-environment';
 import {
   PARTNER_DOCS_CSS,
   renderPartnerDocsHtml,
@@ -42,6 +43,7 @@ export class PartnerDocsController {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     return renderPartnerDocsHtml({
       tryItOutEnabled: isPartnerDocsTryItOutEnabled(),
+      sandbox: isSandboxEnvironment(),
     });
   }
 

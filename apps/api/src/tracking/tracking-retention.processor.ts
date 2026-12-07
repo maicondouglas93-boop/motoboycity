@@ -1,6 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
+import { isSandboxEnvironment } from '../common/runtime-environment';
 import { DeliveryTrackingService } from './delivery-tracking.service';
 import { LocationSilenceService } from './location-silence.service';
 
@@ -20,6 +21,7 @@ export class TrackingRetentionProcessor extends WorkerHost {
   }
 
   async process(job: Job): Promise<void> {
+    if (isSandboxEnvironment()) return;
     if (job.name === ALERT_LOCATION_SILENCE_JOB) {
       await this.locationSilenceService.alertSilentDrivers();
       return;

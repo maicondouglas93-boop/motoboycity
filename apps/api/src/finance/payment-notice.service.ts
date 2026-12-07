@@ -15,6 +15,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { FinancialClock } from './financial-clock.service';
 import { InvoiceService } from './invoice.service';
 import { civilDateFromDbDate } from '../common/sao-paulo-time';
+import { assertNotSandboxOperation } from '../common/runtime-environment';
 
 /** O que o `select` do Prisma precisa trazer para montar um `PaymentNotice`. */
 const SELECAO = {
@@ -60,6 +61,7 @@ export class PaymentNoticeService {
     invoiceId: string,
     payload: CreatePaymentNoticePayload,
   ): Promise<PaymentNotice> {
+    assertNotSandboxOperation('finance-payment-notice');
     const companyId = await this.resolverEmpresa(user);
 
     const fatura = await this.prisma.invoice.findUnique({
@@ -191,6 +193,7 @@ export class PaymentNoticeService {
     noticeId: string,
     payload: ConfirmPaymentNoticePayload,
   ): Promise<PaymentNotice> {
+    assertNotSandboxOperation('finance-payment-notice');
     const atualizado = await this.prisma.$transaction(async (tx) => {
       const aviso = await this.exigirPendente(noticeId, tx);
       const reservado = await tx.invoicePaymentNotice.updateMany({
@@ -233,6 +236,7 @@ export class PaymentNoticeService {
     noticeId: string,
     payload: RejectPaymentNoticePayload,
   ): Promise<PaymentNotice> {
+    assertNotSandboxOperation('finance-payment-notice');
     const atualizado = await this.prisma.$transaction(async (tx) => {
       await this.exigirPendente(noticeId, tx);
       const recusado = await tx.invoicePaymentNotice.updateMany({

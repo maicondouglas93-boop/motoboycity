@@ -1,6 +1,12 @@
-import { BullModule } from '@nestjs/bullmq';
-import { Module } from '@nestjs/common';
+import { BullModule, BullRegistrar, getQueueToken } from '@nestjs/bullmq';
+import { type DynamicModule, Injectable, Logger, Module, type OnModuleInit } from '@nestjs/common';
+import { Queue } from 'bullmq';
 import { buildRedisConnectionOptions } from '../common/redis-connection';
+import {
+  assertValidRuntimeEnvironment,
+  isBackgroundJobsEnabled,
+  isRedisEnabled,
+} from '../common/runtime-environment';
 
 /**
  * Conexão do BullMQ com o Redis.
@@ -28,17 +34,94 @@ export const RETENCAO_DE_JOBS = {
   removeOnFail: { age: 7 * 24 * 60 * 60 },
 } as const;
 
+export function createDisabledSandboxQueue(name: string): Queue {
+  const queueStub = {
+    name,
+    opts: {},
+    add: async () => undefined,
+    addBulk: async () => [],
+    remove: async () => 0,
+    getJob: async () => undefined,
+    upsertJobScheduler: async () => undefined,
+    removeJobScheduler: async () => false,
+    close: async () => undefined,
+    disconnect: async () => undefined,
+  };
+  return queueStub as unknown as Queue;
+}
+
+@Module({})
+class ManagedQueueModule {}
+
+export function registerManagedQueue(name: string): DynamicModule {
+  const queueToken = getQueueToken(name);
+  return {
+    module: ManagedQueueModule,
+    providers: [
+      {
+        provide: queueToken,
+        useFactory: (): Queue => {
+          if (!isRedisEnabled()) {
+            return createDisabledSandboxQueue(name);
+          }
+
+          const queue = new Queue(name, {
+            connection: {
+              ...buildRedisConnectionOptions(),
+              maxRetriesPerRequest: null,
+            },
+            defaultJobOptions: RETENCAO_DE_JOBS,
+          });
+          (queue as Queue & { onApplicationShutdown?: () => Promise<void> }).onApplicationShutdown =
+            async () => {
+              await queue.close();
+            };
+          return queue;
+        },
+      },
+    ],
+    exports: [queueToken],
+  };
+}
+
+@Injectable()
+class QueueBootstrapService implements OnModuleInit {
+  private readonly logger = new Logger(QueueBootstrapService.name);
+
+  constructor(private readonly bullRegistrar: BullRegistrar) {}
+
+  onModuleInit(): void {
+    assertValidRuntimeEnvironment();
+    if (!isBackgroundJobsEnabled()) {
+      this.logger.log(
+        'Modo Sandbox ativo: workers BullMQ e agendadores em background desabilitados (sem Redis externo).',
+      );
+      return;
+    }
+
+    this.bullRegistrar.register();
+  }
+}
+
 @Module({
   imports: [
     BullModule.forRootAsync({
-      useFactory: () => ({
-        connection: {
-          ...buildRedisConnectionOptions(),
-          maxRetriesPerRequest: null,
-        },
-        defaultJobOptions: RETENCAO_DE_JOBS,
-      }),
+      extraOptions: { manualRegistration: true },
+      useFactory: () => {
+        if (!isRedisEnabled()) {
+          return {} as never;
+        }
+        return {
+          connection: {
+            ...buildRedisConnectionOptions(),
+            maxRetriesPerRequest: null,
+          },
+          defaultJobOptions: RETENCAO_DE_JOBS,
+        };
+      },
     }),
+    BullModule.registerQueue(),
   ],
+  providers: [QueueBootstrapService],
 })
 export class QueueModule {}

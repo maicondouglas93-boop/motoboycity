@@ -1,6 +1,7 @@
 import { BadGatewayException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { AiqfomeStoreSummary } from '@motoboycity/types';
+import { assertNotSandboxOperation } from '../../common/runtime-environment';
 import {
   AIQFOME_API_BASE_URL,
   AIQFOME_TOKEN_URL,
@@ -226,6 +227,7 @@ export class AiqfomeClient {
   }
 
   private async safeFetch(url: string, init: RequestInit): Promise<Response> {
+    assertNotSandboxOperation('aiqfome-http');
     try {
       return await fetch(url, {
         ...init,

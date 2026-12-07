@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { assertNotSandboxOperation } from '../../common/runtime-environment';
 import {
   BadGatewayException,
   BadRequestException,
@@ -1015,6 +1016,7 @@ export class StoreOrdersService {
     token: string | undefined,
     envelope: AsaasWebhookEnvelope,
   ): Promise<{ received: true }> {
+    assertNotSandboxOperation('store-asaas-webhook');
     if (!(await this.contasAsaas.webhookDaLoja(companyId, token))) {
       throw new UnauthorizedException('Webhook não autorizado.');
     }

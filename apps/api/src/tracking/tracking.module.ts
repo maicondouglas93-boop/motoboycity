@@ -1,5 +1,5 @@
-import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
+import { registerManagedQueue } from '../queue/queue.module';
 import { AdminPlatformSettingsModule } from '../admin/platform-settings/admin-platform-settings.module';
 import { PushModule } from '../push/push.module';
 import { RealtimeModule } from '../realtime/realtime.module';
@@ -16,7 +16,7 @@ import { TrackingRetentionScheduler } from './tracking-retention.scheduler';
     RealtimeModule,
     AdminPlatformSettingsModule,
     PushModule,
-    BullModule.registerQueue({ name: TRACKING_QUEUE }),
+    registerManagedQueue(TRACKING_QUEUE),
   ],
   controllers: [DeliveryTrackingController, PublicDeliveryTrackingController],
   providers: [

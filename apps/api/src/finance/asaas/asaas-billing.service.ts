@@ -14,6 +14,7 @@ import type { CompanyInvoicePixCharge } from '@motoboycity/types';
 import { AsaasEnvironment, Prisma, type User } from '@prisma/client';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { dateInSaoPaulo } from '../finance-release.utils';
+import { assertNotSandboxOperation } from '../../common/runtime-environment';
 import { FinancialClock } from '../financial-clock.service';
 import { reactivateCompanyAfterConfirmedInvoicePayment } from '../company-payment-reactivation';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -36,6 +37,7 @@ export class AsaasBillingService {
   ) {}
 
   async getForCompany(user: User, invoiceId: string): Promise<CompanyInvoicePixCharge | null> {
+    assertNotSandboxOperation('asaas-invoice-pix');
     const invoice = await this.companyInvoice(user, invoiceId);
     const environment = this.providerEnvironment();
     const charge = await this.prisma.invoicePixCharge.findUnique({
@@ -54,6 +56,7 @@ export class AsaasBillingService {
   }
 
   async createForCompany(user: User, invoiceId: string): Promise<CompanyInvoicePixCharge> {
+    assertNotSandboxOperation('asaas-invoice-pix');
     const invoice = await this.companyInvoice(user, invoiceId);
     const environment = this.providerEnvironment();
     if (invoice.status !== 'PENDING' && invoice.status !== 'OVERDUE') {
@@ -207,6 +210,7 @@ export class AsaasBillingService {
     suppliedToken: string | undefined,
     envelope: AsaasWebhookEnvelope,
   ): Promise<{ received: true }> {
+    assertNotSandboxOperation('asaas-invoice-pix');
     this.assertWebhookToken(suppliedToken);
     const environment = this.providerEnvironment();
 

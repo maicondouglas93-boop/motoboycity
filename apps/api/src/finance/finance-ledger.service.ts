@@ -1,5 +1,6 @@
 import { InternalServerErrorException, Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { assertNotSandboxOperation } from '../common/runtime-environment';
 import { AdminPlatformSettingsService } from '../admin/platform-settings/admin-platform-settings.service';
 import { FinancialClock } from './financial-clock.service';
 import { nextRepasseReleaseAt } from './finance-release.utils';
@@ -32,6 +33,7 @@ export class FinanceLedgerService {
     tx: Prisma.TransactionClient,
     delivery: CompletedDeliveryCredit,
   ): Promise<void> {
+    assertNotSandboxOperation('finance-driver-repasse-credit');
     if (!delivery.driverId || delivery.driverValue === null) {
       throw new InternalServerErrorException(
         'Não foi possível gerar o repasse: a entrega concluída não tem entregador ou valor definido.',

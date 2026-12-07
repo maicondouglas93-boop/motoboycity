@@ -1,6 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
+import { isSandboxEnvironment } from '../common/runtime-environment';
 import { LiveDriverPresenceService } from './live-driver-presence.service';
 
 export const LIVE_PRESENCE_QUEUE = 'live-presence';
@@ -15,6 +16,7 @@ export class LivePresenceProcessor extends WorkerHost {
   }
 
   async process(job: Job): Promise<void> {
+    if (isSandboxEnvironment()) return;
     if (job.name !== RECONCILE_DRIVER_PRESENCE_JOB) {
       this.logger.warn(`Job de presença desconhecido: ${job.name}`);
       return;

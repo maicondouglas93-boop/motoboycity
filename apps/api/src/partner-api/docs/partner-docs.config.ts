@@ -1,3 +1,5 @@
+import { isSandboxEnvironment } from '../../common/runtime-environment';
+
 const TRUE_VALUE = 'true';
 
 /**
@@ -11,11 +13,12 @@ export function isPartnerDocsEnabled(env: NodeJS.ProcessEnv = process.env): bool
 
 /**
  * O recurso "Try it out" inicia desabilitado por padrão e é bloqueado em
- * produção mesmo se `PARTNER_DOCS_TRY_IT_OUT_ENABLED=true` estiver presente.
+ * produção mesmo se `PARTNER_DOCS_TRY_IT_OUT_ENABLED=true` estiver presente,
+ * exceto quando o ambiente explícito for Sandbox (`APP_ENVIRONMENT=sandbox`).
  */
 export function isPartnerDocsTryItOutEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const nodeEnv = (env['NODE_ENV'] ?? '').trim().toLowerCase();
-  if (nodeEnv === 'production') {
+  if (nodeEnv === 'production' && !isSandboxEnvironment(env)) {
     return false;
   }
   return (env['PARTNER_DOCS_TRY_IT_OUT_ENABLED'] ?? '').trim().toLowerCase() === TRUE_VALUE;

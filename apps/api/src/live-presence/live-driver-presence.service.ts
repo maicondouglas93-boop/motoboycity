@@ -5,6 +5,7 @@ import {
   describeRedisTarget,
   type RedisConnectionOptions,
 } from '../common/redis-connection';
+import { isRedisEnabled } from '../common/runtime-environment';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 
@@ -25,13 +26,19 @@ export interface LiveDriverSnapshot {
 @Injectable()
 export class LiveDriverPresenceService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(LiveDriverPresenceService.name);
-  private readonly redis: Redis;
-  private readonly connectionOptions: RedisConnectionOptions;
+  private readonly redis: Redis | null;
+  private readonly connectionOptions: RedisConnectionOptions | null;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtimeGateway: RealtimeGateway,
   ) {
+    if (!isRedisEnabled()) {
+      this.connectionOptions = null;
+      this.redis = null;
+      return;
+    }
+
     this.connectionOptions = buildRedisConnectionOptions();
     this.redis = new Redis({
       ...this.connectionOptions,
@@ -41,20 +48,27 @@ export class LiveDriverPresenceService implements OnModuleInit, OnModuleDestroy 
   }
 
   async onModuleInit(): Promise<void> {
+    if (!this.redis || !this.connectionOptions) {
+      this.logger.log('Presença ao vivo desabilitada em modo Sandbox (sem Redis externo).');
+      return;
+    }
     this.logger.log(`Conectando ao Redis em ${describeRedisTarget(this.connectionOptions)}`);
     await this.redis.connect();
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (!this.redis) return;
     await this.redis.quit();
   }
 
   /** Reutiliza a conexao existente; readiness nao abre outro cliente Redis. */
   async ping(): Promise<void> {
+    if (!this.redis) return;
     await this.redis.ping();
   }
 
   async upsert(snapshot: LiveDriverSnapshot): Promise<void> {
+    if (!this.redis) return;
     const expiresAt = Date.now() + DRIVER_PRESENCE_TTL_SECONDS * 1000;
     await this.redis
       .multi()
@@ -64,6 +78,7 @@ export class LiveDriverPresenceService implements OnModuleInit, OnModuleDestroy 
   }
 
   async remove(driverId: string): Promise<void> {
+    if (!this.redis) return;
     await this.redis
       .multi()
       .del(this.key(driverId))
@@ -73,6 +88,7 @@ export class LiveDriverPresenceService implements OnModuleInit, OnModuleDestroy 
   }
 
   async get(driverId: string): Promise<LiveDriverSnapshot | null> {
+    if (!this.redis) return null;
     const value = await this.redis.get(this.key(driverId));
     if (!value) {
       await this.redis
@@ -95,6 +111,7 @@ export class LiveDriverPresenceService implements OnModuleInit, OnModuleDestroy 
   }
 
   async listActive(): Promise<LiveDriverSnapshot[]> {
+    if (!this.redis) return [];
     const now = Date.now();
     await this.redis.zremrangebyscore(DRIVER_PRESENCE_INDEX, '-inf', now);
     const driverIds = await this.redis.zrange(DRIVER_PRESENCE_INDEX, 0, -1);
@@ -113,6 +130,7 @@ export class LiveDriverPresenceService implements OnModuleInit, OnModuleDestroy 
   async orderForDispatch(driverIds: string[]): Promise<string[]> {
     const uniqueDriverIds = [...new Set(driverIds)];
     if (uniqueDriverIds.length === 0) return [];
+    if (!this.redis) return uniqueDriverIds;
 
     const storedDriverIds = await this.redis.zrange(DRIVER_DISPATCH_ORDER_INDEX, 0, -1);
     const candidateIds = new Set(uniqueDriverIds);
@@ -138,6 +156,7 @@ export class LiveDriverPresenceService implements OnModuleInit, OnModuleDestroy 
 
   /** Substitui a ordem dos motoboys online sem tocar em ofertas ja emitidas. */
   async replaceDispatchOrder(driverIds: string[]): Promise<void> {
+    if (!this.redis) return;
     const uniqueDriverIds = [...new Set(driverIds)];
     const transaction = this.redis.multi().del(DRIVER_DISPATCH_ORDER_INDEX);
     uniqueDriverIds.forEach((driverId, index) => {
@@ -148,6 +167,7 @@ export class LiveDriverPresenceService implements OnModuleInit, OnModuleDestroy 
 
   /** Consome a vez atual e recoloca o motoboy no fim da fila circular. */
   async moveToDispatchTail(driverId: string): Promise<void> {
+    if (!this.redis) return;
     await this.redis.zadd(DRIVER_DISPATCH_ORDER_INDEX, Date.now(), driverId);
     this.realtimeGateway.emitDispatchQueueUpdated({
       driverId,

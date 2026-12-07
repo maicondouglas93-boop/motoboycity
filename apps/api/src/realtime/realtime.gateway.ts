@@ -22,6 +22,7 @@ import {
   toPublicTrackingStatus,
 } from '../common/public-tracking-status';
 import { PublicTrackingTokenService } from '../common/public-tracking-token.service';
+import { isSandboxEnvironment } from '../common/runtime-environment';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -93,6 +94,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
 
     if (user.type === 'DRIVER') {
+      if (isSandboxEnvironment()) {
+        this.disconnectClient(client);
+        return;
+      }
       const driver = await this.prisma.driver.findUnique({ where: { userId: user.id } });
       if (this.isDisconnected(client)) {
         this.forgetSocket(client.id);
@@ -140,6 +145,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   emitToDriver(driverId: string, event: string, payload: unknown): void {
+    if (isSandboxEnvironment()) return;
     this.server.to(this.driverRoom(driverId)).emit(event, payload);
   }
 
@@ -247,6 +253,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   private emitDriverQueueChanged(): void {
+    if (isSandboxEnvironment()) return;
     this.server.to('drivers').emit('driver-queue:updated', {
       updatedAt: new Date().toISOString(),
     });

@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
+import { isSandboxEnvironment } from '../common/runtime-environment';
 import {
   ACTIVATE_SCHEDULED_JOB,
   DISPATCH_QUEUE,
@@ -20,6 +21,7 @@ export class DispatchProcessor extends WorkerHost {
   }
 
   async process(job: Job): Promise<void> {
+    if (isSandboxEnvironment()) return;
     switch (job.name) {
       case OFFER_EXPIRE_JOB:
         await this.dispatchService.handleOfferExpired(job.data.offerId as string);

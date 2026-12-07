@@ -17,9 +17,12 @@ return value
 
 @Injectable()
 export class AiqfomeOAuthStateService implements OnModuleDestroy {
-  constructor(@Inject(AIQFOME_REDIS) private readonly redis: Redis) {}
+  constructor(@Inject(AIQFOME_REDIS) private readonly redis: Redis | null) {}
 
   async create(input: Omit<AiqfomeOauthState, 'createdAt'>): Promise<string> {
+    if (!this.redis) {
+      throw new ServiceUnavailableException('Integração aiqfome indisponível no modo Sandbox.');
+    }
     const value = JSON.stringify({ ...input, createdAt: new Date().toISOString() });
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -38,6 +41,7 @@ export class AiqfomeOAuthStateService implements OnModuleDestroy {
   }
 
   async consume(state: string): Promise<AiqfomeOauthState | null> {
+    if (!this.redis) return null;
     if (!/^[A-Za-z0-9_-]{32,128}$/.test(state)) return null;
 
     const raw = await this.redis.eval(CONSUME_STATE_SCRIPT, 1, `${STATE_KEY_PREFIX}${state}`);
@@ -51,6 +55,7 @@ export class AiqfomeOAuthStateService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (!this.redis) return;
     await this.redis.quit();
   }
 }

@@ -5,6 +5,7 @@ import { AdminPlatformSettingsService } from '../admin/platform-settings/admin-p
 import { PrismaService } from '../prisma/prisma.service';
 import { PushService } from '../push/push.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { isSandboxEnvironment } from '../common/runtime-environment';
 import { shouldAlertSilence, silentMinutes } from './location-silence';
 
 /**
@@ -48,6 +49,7 @@ export class LocationSilenceService {
 
   /** O detector propriamente dito. Devolve quantos avisos sairam. */
   async alertSilentDrivers(now: Date = new Date()): Promise<number> {
+    if (isSandboxEnvironment()) return 0;
     const { threshold, drivers } = await this.collect(now);
     if (threshold === null) {
       return 0;

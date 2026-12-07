@@ -25,6 +25,10 @@ import {
   latestInvoiceClosingDateForPolicyInSaoPaulo,
 } from './finance-release.utils';
 import { civilDateFromDbDate } from '../common/sao-paulo-time';
+import {
+  assertNotSandboxOperation,
+  isSandboxEnvironment,
+} from '../common/runtime-environment';
 
 export interface InvoiceListItem {
   id: string;
@@ -142,6 +146,7 @@ export class InvoiceService {
   ) {}
 
   async closeOpenInvoices(admin: User, payload: CloseInvoicesPayload): Promise<InvoiceListItem> {
+    assertNotSandboxOperation('finance-invoice-mutation');
     const now = this.clock.now();
     const invoice = await this.closeCompanyInvoice({
       companyId: payload.companyId,
@@ -159,6 +164,7 @@ export class InvoiceService {
   }
 
   async closeScheduledInvoices(now = this.clock.now()): Promise<InvoiceListItem[]> {
+    if (isSandboxEnvironment()) return [];
     const companies = await this.prisma.company.findMany({
       where: { invoiceClosingMode: 'AUTOMATIC' },
       select: {
@@ -194,6 +200,7 @@ export class InvoiceService {
   }
 
   async processScheduledBilling(now = this.clock.now()): Promise<BillingAutomationResult> {
+    if (isSandboxEnvironment()) return { invoices: [], blockedCompanyIds: [] };
     const invoices = await this.closeScheduledInvoices(now);
     await this.refreshOverdueInvoices(now);
     const blockedCompanyIds = await this.blockOverdueCompanies(now);
@@ -223,6 +230,7 @@ export class InvoiceService {
   }
 
   async createManualInvoice(admin: User, payload: ManualInvoicePayload): Promise<InvoiceDetail> {
+    assertNotSandboxOperation('finance-invoice-mutation');
     this.assertManualInvoiceDates(payload);
 
     const invoiceId = await this.prisma.$transaction(
@@ -397,6 +405,7 @@ export class InvoiceService {
     invoiceId: string,
     payload: MarkInvoicePaidPayload,
   ): Promise<InvoiceDetail> {
+    assertNotSandboxOperation('finance-invoice-mutation');
     await this.prisma.$transaction((tx) =>
       this.markPaidWithinTransaction(tx, admin, invoiceId, payload),
     );
@@ -409,6 +418,7 @@ export class InvoiceService {
     invoiceId: string,
     payload: UpdateInvoiceDueDatePayload,
   ): Promise<InvoiceDetail> {
+    assertNotSandboxOperation('finance-invoice-mutation');
     await this.prisma.$transaction(async (tx) => {
       const invoice = await tx.invoice.findUnique({
         where: { id: invoiceId },
@@ -472,6 +482,7 @@ export class InvoiceService {
     invoiceId: string,
     payload: MarkInvoicePaidPayload,
   ): Promise<void> {
+    assertNotSandboxOperation('finance-invoice-mutation');
     let fromStatus: 'PENDING' | 'OVERDUE' | null = null;
     for (const status of ['PENDING', 'OVERDUE'] as const) {
       const updated = await tx.invoice.updateMany({
@@ -529,6 +540,7 @@ export class InvoiceService {
     invoiceId: string,
     payload: CancelInvoicePayload,
   ): Promise<InvoiceDetail> {
+    assertNotSandboxOperation('finance-invoice-mutation');
     await this.prisma.$transaction(async (tx) => {
       const invoice = await tx.invoice.findUnique({
         where: { id: invoiceId },
@@ -760,6 +772,7 @@ export class InvoiceService {
    * caixa mostraria zero atrasado com dinheiro atrasado de verdade.
    */
   async refreshOverdueInvoices(referenceTime = this.clock.now()): Promise<void> {
+    if (isSandboxEnvironment()) return;
     const now = this.dateOnly(dateInSaoPaulo(referenceTime));
     const overdue = await this.prisma.invoice.findMany({
       where: { status: 'PENDING', dueDate: { lt: now } },

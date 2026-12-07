@@ -381,4 +381,50 @@ describe('GoogleMapsService', () => {
 
     await expect(service.getDistance(request)).rejects.toBeInstanceOf(GoogleMapsApiError);
   });
+
+  describe('isolamento de chave por ambiente', () => {
+    const originalAppEnv = process.env['APP_ENVIRONMENT'];
+
+    afterEach(() => {
+      if (originalAppEnv === undefined) {
+        delete process.env['APP_ENVIRONMENT'];
+      } else {
+        process.env['APP_ENVIRONMENT'] = originalAppEnv;
+      }
+    });
+
+    it('em Sandbox usa exclusivamente GOOGLE_MAPS_SANDBOX_API_KEY sem fallback para GOOGLE_MAPS_API_KEY', async () => {
+      process.env['APP_ENVIRONMENT'] = 'sandbox';
+      config.get.mockImplementation((key: string) =>
+        key === 'GOOGLE_MAPS_API_KEY' ? 'prod-secret-key' : undefined,
+      );
+
+      await expect(service.getDistance(request)).rejects.toThrow('GOOGLE_MAPS_SANDBOX_API_KEY');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      config.get.mockImplementation((key: string) => {
+        if (key === 'GOOGLE_MAPS_SANDBOX_API_KEY') return 'sandbox-maps-key';
+        if (key === 'GOOGLE_MAPS_API_KEY') return 'prod-secret-key';
+        return undefined;
+      });
+      fetchSpy.mockResolvedValue(
+        jsonResponse({ routes: [{ distanceMeters: 1500, duration: '120s' }] }),
+      );
+
+      await service.getDistance(request);
+      const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      expect((init.headers as Record<string, string>)['X-Goog-Api-Key']).toBe('sandbox-maps-key');
+    });
+
+    it('em Produção usa GOOGLE_MAPS_API_KEY e ignora GOOGLE_MAPS_SANDBOX_API_KEY', async () => {
+      process.env['APP_ENVIRONMENT'] = 'production';
+      config.get.mockImplementation((key: string) => {
+        if (key === 'GOOGLE_MAPS_SANDBOX_API_KEY') return 'sandbox-maps-key';
+        return undefined;
+      });
+
+      await expect(service.getDistance(request)).rejects.toBeInstanceOf(GoogleMapsNotConfiguredError);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -1,5 +1,6 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
+import { assertNotSandboxOperation, isSandboxEnvironment } from '../../common/runtime-environment';
 
 export interface AsaasRuntimeConfig {
   apiKey: string;
@@ -16,6 +17,9 @@ export const ASAAS_BASE_URLS = {
 } as const;
 
 export function readAsaasRuntimeConfig(config: ConfigService): AsaasRuntimeConfig | null {
+  if (isSandboxEnvironment()) {
+    return null;
+  }
   const apiKey = config.get<string>('ASAAS_API_KEY')?.trim();
   const webhookToken = readAsaasWebhookToken(config);
   const environment = readAsaasEnvironment(config);
@@ -44,6 +48,7 @@ export function readAsaasWebhookToken(config: ConfigService): string | null {
 }
 
 export function requireAsaasRuntimeConfig(config: ConfigService): AsaasRuntimeConfig {
+  assertNotSandboxOperation('asaas-billing');
   const runtime = readAsaasRuntimeConfig(config);
   if (!runtime) {
     throw new ServiceUnavailableException(

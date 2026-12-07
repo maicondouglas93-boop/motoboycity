@@ -50,9 +50,10 @@ export type ReservedCompletionQuote = z.infer<typeof reservedQuoteSchema>;
 export class DeliveryCompletionQuoteStore implements OnModuleDestroy {
   private readonly logger = new Logger(DeliveryCompletionQuoteStore.name);
 
-  constructor(@Inject(DELIVERY_QUOTE_REDIS) private readonly redis: Redis) {}
+  constructor(@Inject(DELIVERY_QUOTE_REDIS) private readonly redis: Redis | null) {}
 
   async reserve(deliveryId: string, quote: ReservedCompletionQuote): Promise<void> {
+    if (!this.redis) return;
     try {
       await this.redis.set(
         `${KEY_PREFIX}${deliveryId}`,
@@ -79,6 +80,7 @@ export class DeliveryCompletionQuoteStore implements OnModuleDestroy {
     lat: number,
     lng: number,
   ): Promise<ReservedCompletionQuote | null> {
+    if (!this.redis) return null;
     try {
       const raw = await this.redis.get(`${KEY_PREFIX}${deliveryId}`);
       if (!raw) return null;
@@ -92,6 +94,7 @@ export class DeliveryCompletionQuoteStore implements OnModuleDestroy {
 
   /** Depois da entrega fechada a reserva não serve para nada; sai da memória. */
   async discard(deliveryId: string): Promise<void> {
+    if (!this.redis) return;
     try {
       await this.redis.del(`${KEY_PREFIX}${deliveryId}`);
     } catch {
@@ -100,6 +103,7 @@ export class DeliveryCompletionQuoteStore implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (!this.redis) return;
     await this.redis.quit();
   }
 }

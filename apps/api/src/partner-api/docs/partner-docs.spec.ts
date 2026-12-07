@@ -38,6 +38,7 @@ describe('PartnerDocsController e segurança Swagger UI / OpenAPI', () => {
   const originalDocsEnabled = process.env['PARTNER_DOCS_ENABLED'];
   const originalTryItOutEnabled = process.env['PARTNER_DOCS_TRY_IT_OUT_ENABLED'];
   const originalNodeEnv = process.env['NODE_ENV'];
+  const originalAppEnv = process.env['APP_ENVIRONMENT'];
   const originalTrustProxy = process.env['TRUST_PROXY_HOPS'];
 
   let app: NestExpressApplication;
@@ -53,6 +54,7 @@ describe('PartnerDocsController e segurança Swagger UI / OpenAPI', () => {
     restoreVar('PARTNER_DOCS_ENABLED', originalDocsEnabled);
     restoreVar('PARTNER_DOCS_TRY_IT_OUT_ENABLED', originalTryItOutEnabled);
     restoreVar('NODE_ENV', originalNodeEnv);
+    restoreVar('APP_ENVIRONMENT', originalAppEnv);
     restoreVar('TRUST_PROXY_HOPS', originalTrustProxy);
   }
 
@@ -131,6 +133,20 @@ describe('PartnerDocsController e segurança Swagger UI / OpenAPI', () => {
           NODE_ENV: 'production',
         }),
       ).toBe(false);
+      expect(
+        isPartnerDocsTryItOutEnabled({
+          PARTNER_DOCS_TRY_IT_OUT_ENABLED: 'true',
+          NODE_ENV: 'production',
+          APP_ENVIRONMENT: 'production',
+        }),
+      ).toBe(false);
+      expect(
+        isPartnerDocsTryItOutEnabled({
+          PARTNER_DOCS_TRY_IT_OUT_ENABLED: 'true',
+          NODE_ENV: 'production',
+          APP_ENVIRONMENT: 'sandbox',
+        }),
+      ).toBe(true);
     });
   });
 
@@ -222,6 +238,16 @@ describe('PartnerDocsController e segurança Swagger UI / OpenAPI', () => {
       expect(prodInit.text).toContain('validatorUrl: null');
       expect(prodInit.text).toContain('supportedSubmitMethods: []');
       expect(prodInit.text).toContain('DisableAuthReadOnlyPlugin');
+
+      process.env['APP_ENVIRONMENT'] = 'sandbox';
+      const sandboxDocs = await request(app.getHttpServer()).get('/partner/docs').expect(200);
+      expect(sandboxDocs.text).toContain('AMBIENTE SANDBOX');
+      expect(sandboxDocs.text).toContain('mbc_test_');
+      const sandboxInit = await request(app.getHttpServer())
+        .get('/partner/docs/swagger-init.js')
+        .expect(200);
+      expect(sandboxInit.text).toContain('supportedSubmitMethods: ["get","post"]');
+      expect(sandboxInit.text).not.toContain('DisableAuthReadOnlyPlugin');
     });
 
     it('serve apenas os 4 assets necessários na allowlist oficial de swagger-ui-dist', async () => {

@@ -1,14 +1,28 @@
+import { isSandboxEnvironment } from '../common/runtime-environment';
+
 export const PARTNER_API_REDIS = Symbol('PARTNER_API_REDIS');
 
 export const PARTNER_SCOPES_METADATA_KEY = 'partner_api_scopes';
 
-export const PARTNER_KEY_ENV_PREFIX = 'mbc_live_';
+export const PARTNER_KEY_LIVE_PREFIX = 'mbc_live_';
+export const PARTNER_KEY_SANDBOX_PREFIX = 'mbc_test_';
+export const PARTNER_KEY_ENV_PREFIX = PARTNER_KEY_LIVE_PREFIX;
 export const PARTNER_KEY_PREFIX_HEX_LENGTH = 8;
 export const PARTNER_KEY_SECRET_HEX_LENGTH = 64; // 256 bits de entropia aleatória
 export const PARTNER_KEY_PREFIX_TOTAL_LENGTH =
   PARTNER_KEY_ENV_PREFIX.length + PARTNER_KEY_PREFIX_HEX_LENGTH; // 17 chars
 
-export const PARTNER_KEY_PATTERN = /^mbc_live_[0-9a-f]{8}_[0-9a-f]{64}$/;
+export const PARTNER_KEY_LIVE_PATTERN = /^mbc_live_[0-9a-f]{8}_[0-9a-f]{64}$/;
+export const PARTNER_KEY_SANDBOX_PATTERN = /^mbc_test_[0-9a-f]{8}_[0-9a-f]{64}$/;
+export const PARTNER_KEY_PATTERN = PARTNER_KEY_LIVE_PATTERN;
+
+export function getPartnerKeyEnvPrefix(env: NodeJS.ProcessEnv = process.env): string {
+  return isSandboxEnvironment(env) ? PARTNER_KEY_SANDBOX_PREFIX : PARTNER_KEY_LIVE_PREFIX;
+}
+
+export function getPartnerKeyPattern(env: NodeJS.ProcessEnv = process.env): RegExp {
+  return isSandboxEnvironment(env) ? PARTNER_KEY_SANDBOX_PATTERN : PARTNER_KEY_LIVE_PATTERN;
+}
 
 export const PARTNER_KEY_LAST_USED_DEBOUNCE_MS = 5 * 60_000;
 

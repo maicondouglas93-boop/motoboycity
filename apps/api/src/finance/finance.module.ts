@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { BullModule } from '@nestjs/bullmq';
+import { registerManagedQueue } from '../queue/queue.module';
 import { AdminFinancialController } from './admin-financial.controller';
 import { AdminFinancialService } from './admin-financial.service';
 import { DriverWalletController } from './driver-wallet.controller';
@@ -33,7 +33,7 @@ import { PageProtectionModule } from '../company/page-protection/page-protection
   // import, o Nest nao resolve a dependencia e a API nao sobe — foi o que
   // aconteceu na primeira tentativa.
   imports: [
-    BullModule.registerQueue({ name: FINANCE_QUEUE }),
+    registerManagedQueue(FINANCE_QUEUE),
     RealtimeModule,
     AdminPlatformSettingsModule,
     PageProtectionModule,

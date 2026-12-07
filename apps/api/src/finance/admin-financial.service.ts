@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { assertNotSandboxOperation } from '../common/runtime-environment';
 import type {
   AdjustDriverWalletPayload,
   AdminFinancialOverviewQuery,
@@ -1746,6 +1747,7 @@ export class AdminFinancialService {
     payload: AdjustDriverWalletPayload,
     adminUserId: string,
   ): Promise<AdminDriverWalletDetail> {
+    assertNotSandboxOperation('finance-driver-wallet-adjustment');
     const driver = await this.prisma.driver.findUnique({
       where: { id: driverId },
       select: { id: true },

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { isSandboxEnvironment } from '../common/runtime-environment';
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const ROUTES_ENDPOINT = 'https://routes.googleapis.com/directions/v2:computeRoutes';
@@ -32,8 +33,8 @@ export interface ReverseGeocodedAddress {
 }
 
 export class GoogleMapsNotConfiguredError extends Error {
-  constructor() {
-    super('GOOGLE_MAPS_API_KEY não configurada. Contate o suporte.');
+  constructor(envVarName = 'GOOGLE_MAPS_API_KEY') {
+    super(`${envVarName} não configurada. Contate o suporte.`);
     this.name = 'GoogleMapsNotConfiguredError';
   }
 }
@@ -168,6 +169,22 @@ export class GoogleMapsService {
 
   constructor(private readonly config: ConfigService) {}
 
+  private resolveApiKey(): string {
+    if (isSandboxEnvironment()) {
+      const sandboxKey = this.config.get<string>('GOOGLE_MAPS_SANDBOX_API_KEY')?.trim();
+      if (!sandboxKey) {
+        throw new GoogleMapsNotConfiguredError('GOOGLE_MAPS_SANDBOX_API_KEY');
+      }
+      return sandboxKey;
+    }
+
+    const apiKey = this.config.get<string>('GOOGLE_MAPS_API_KEY')?.trim();
+    if (!apiKey) {
+      throw new GoogleMapsNotConfiguredError('GOOGLE_MAPS_API_KEY');
+    }
+    return apiKey;
+  }
+
   /**
    * Converte endereco em coordenada.
    *
@@ -198,10 +215,7 @@ export class GoogleMapsService {
    * `null`: o Google não achou nada. Lança só falha de infraestrutura.
    */
   async localizar(address: string): Promise<PontoLocalizado | null> {
-    const apiKey = this.config.get<string>('GOOGLE_MAPS_API_KEY');
-    if (!apiKey) {
-      throw new GoogleMapsNotConfiguredError();
-    }
+    const apiKey = this.resolveApiKey();
 
     const url = new URL(GEOCODE_ENDPOINT);
     url.searchParams.set('address', address);
@@ -264,10 +278,7 @@ export class GoogleMapsService {
    * as coordenadas originais continuam sendo a fonte auditavel.
    */
   async reverseGeocode(coordinate: Coordinate): Promise<ReverseGeocodedAddress | null> {
-    const apiKey = this.config.get<string>('GOOGLE_MAPS_API_KEY');
-    if (!apiKey) {
-      throw new GoogleMapsNotConfiguredError();
-    }
+    const apiKey = this.resolveApiKey();
 
     const url = new URL(GEOCODE_ENDPOINT);
     url.searchParams.set('latlng', `${coordinate.lat},${coordinate.lng}`);
@@ -335,10 +346,7 @@ export class GoogleMapsService {
   }
 
   async getDistance(request: DistanceRequest): Promise<DistanceResult> {
-    const apiKey = this.config.get<string>('GOOGLE_MAPS_API_KEY');
-    if (!apiKey) {
-      throw new GoogleMapsNotConfiguredError();
-    }
+    const apiKey = this.resolveApiKey();
 
     const controller = new AbortController();
     const timeoutHandle = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);

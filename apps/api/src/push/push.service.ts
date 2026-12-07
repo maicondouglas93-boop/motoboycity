@@ -1,6 +1,7 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { cert, deleteApp, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getMessaging, type Message } from 'firebase-admin/messaging';
+import { isSandboxEnvironment } from '../common/runtime-environment';
 import { PrismaService } from '../prisma/prisma.service';
 import { GENERAL_CHANNEL_ID, OFFER_CHANNEL_ID, readPushCredentials } from './push.config';
 
@@ -36,6 +37,12 @@ export class PushService implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit(): void {
+    if (isSandboxEnvironment()) {
+      this.app = null;
+      this.logger.warn('Push FCM bloqueado no ambiente Sandbox (APP_ENVIRONMENT=sandbox).');
+      return;
+    }
+
     const credentials = readPushCredentials(process.env);
     if (!credentials) {
       this.logger.warn(
@@ -76,7 +83,7 @@ export class PushService implements OnModuleInit, OnModuleDestroy {
   }
 
   get enabled(): boolean {
-    return this.app !== null;
+    return !isSandboxEnvironment() && this.app !== null;
   }
 
   /**
@@ -87,7 +94,7 @@ export class PushService implements OnModuleInit, OnModuleDestroy {
    * para saber qual está no bolso dele agora.
    */
   async sendToDriver(driverId: string, message: PushMessage): Promise<number> {
-    if (!this.app) {
+    if (isSandboxEnvironment() || !this.app) {
       return 0;
     }
 

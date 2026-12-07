@@ -11,6 +11,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Queue } from 'bullmq';
 import { ConfigService } from '@nestjs/config';
 import type { CreateDeliveryPayload } from '@motoboycity/validation';
+import { isBackgroundJobsEnabled, isSandboxEnvironment } from '../../common/runtime-environment';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DeliveriesService } from '../../deliveries/deliveries.service';
 import { AiqfomeClient, AiqfomeProviderError } from './aiqfome-client';
@@ -50,6 +51,7 @@ export class AiqfomeWebhookService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    if (!isBackgroundJobsEnabled()) return;
     await this.queue.add(
       SCAN_AIQFOME_INBOUND_JOB,
       {},
@@ -69,6 +71,7 @@ export class AiqfomeWebhookService implements OnModuleInit {
    * com as tentativas exponenciais do proprio BullMQ.
    */
   async enqueuePending(): Promise<void> {
+    if (isSandboxEnvironment()) return;
     const now = new Date();
     const staleBefore = new Date(now.getTime() - PROCESSING_STALE_AFTER_MS);
     await this.prisma.integrationInboundEvent.updateMany({
@@ -310,6 +313,7 @@ export class AiqfomeWebhookService implements OnModuleInit {
   }
 
   async process(inboundEventId: string): Promise<void> {
+    if (isSandboxEnvironment()) return;
     const claimed = await this.prisma.integrationInboundEvent.updateMany({
       where: { id: inboundEventId, status: { in: ['RECEIVED', 'FAILED'] } },
       data: { status: 'PROCESSING', attempts: { increment: 1 }, errorCode: null },

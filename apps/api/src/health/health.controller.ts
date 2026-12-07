@@ -1,9 +1,11 @@
 import { Controller, Get, Res } from '@nestjs/common';
 import type { Response } from 'express';
+import { isSandboxEnvironment } from '../common/runtime-environment';
 import { HealthService, type ReadinessResponse } from './health.service';
 
 interface HealthResponse {
   status: 'ok';
+  environment?: 'sandbox';
 }
 
 @Controller('health')
@@ -12,6 +14,9 @@ export class HealthController {
 
   @Get()
   check(): HealthResponse {
+    if (isSandboxEnvironment()) {
+      return { status: 'ok', environment: 'sandbox' };
+    }
     return { status: 'ok' };
   }
 

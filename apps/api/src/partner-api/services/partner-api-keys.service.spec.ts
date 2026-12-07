@@ -84,6 +84,40 @@ describe('PartnerApiKeysService', () => {
       expect(verifyPartnerApiKeyHash(`${generated.rawKey}x`, generated.keyHash)).toBe(false);
       expect(verifyPartnerApiKeyHash(generated.rawKey, 'hash-invalido')).toBe(false);
     });
+
+    it('gera prefixo mbc_test_ em Sandbox e garante rejeição mútua com chaves mbc_live_ de Produção', async () => {
+      const originalEnv = process.env['APP_ENVIRONMENT'];
+      try {
+        process.env['APP_ENVIRONMENT'] = 'sandbox';
+        const sandboxKey = generatePartnerApiKey();
+        expect(sandboxKey.keyPrefix).toMatch(/^mbc_test_[0-9a-f]{8}$/);
+        expect(sandboxKey.rawKey).toMatch(/^mbc_test_[0-9a-f]{8}_[0-9a-f]{64}$/);
+        expect(extractPartnerKeyPrefix(sandboxKey.rawKey)).toBe(sandboxKey.keyPrefix);
+
+        const liveKey = generatePartnerApiKey({ APP_ENVIRONMENT: 'production' });
+        expect(liveKey.keyPrefix).toMatch(/^mbc_live_[0-9a-f]{8}$/);
+        expect(extractPartnerKeyPrefix(liveKey.rawKey)).toBeNull();
+
+        await expect(service.authenticate(liveKey.rawKey)).rejects.toMatchObject({
+          code: 'UNAUTHORIZED',
+        });
+        expect(prisma.partnerApiKey.findUnique).not.toHaveBeenCalled();
+
+        // Mesmo que um registro legado exista no banco com outro prefixo, deve ser recusado.
+        process.env['APP_ENVIRONMENT'] = 'production';
+        expect(extractPartnerKeyPrefix(sandboxKey.rawKey)).toBeNull();
+        await expect(service.authenticate(sandboxKey.rawKey)).rejects.toMatchObject({
+          code: 'UNAUTHORIZED',
+        });
+        expect(prisma.partnerApiKey.findUnique).not.toHaveBeenCalled();
+      } finally {
+        if (originalEnv === undefined) {
+          delete process.env['APP_ENVIRONMENT'];
+        } else {
+          process.env['APP_ENVIRONMENT'] = originalEnv;
+        }
+      }
+    });
   });
 
   describe('createForCompany', () => {

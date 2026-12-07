@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { z } from 'zod';
+import { assertNotSandboxOperation } from '../../common/runtime-environment';
 import { requireAsaasRuntimeConfig } from './asaas.config';
 import {
   asaasCustomerListSchema,
@@ -107,7 +108,7 @@ export class AsaasClient {
     );
   }
 
-  private request<T>(
+  private async request<T>(
     path: string,
     init: RequestInit,
     schema: AsaasResponseSchema<T>,
@@ -133,6 +134,7 @@ export async function callAsaas<T>(
   schema: AsaasResponseSchema<T>,
   operation: AsaasOperation,
 ): Promise<T> {
+  assertNotSandboxOperation(`asaas-http:${operation}`);
   const incerto = DESFECHO_INCERTO.includes(operation);
   let response: Response;
   try {

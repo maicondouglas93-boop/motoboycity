@@ -123,10 +123,16 @@ export class PartnerRateLimitService implements OnModuleInit, OnModuleDestroy {
   private readonly localAuthFailWindows = new Map<string, LocalWindowEntry>();
   private readonly lastDegradedLogByOp = new Map<string, number>();
 
-  constructor(@Inject(PARTNER_API_REDIS) private readonly redis: Redis) {}
+  constructor(@Inject(PARTNER_API_REDIS) private readonly redis: Redis | null) {}
 
   async onModuleInit(): Promise<void> {
     getPartnerRateLimitFailureMode();
+    if (!this.redis) {
+      this.logger.log(
+        'Rate limit da Partner API operando em memória (modo Sandbox sem Redis externo).',
+      );
+      return;
+    }
     if (typeof this.redis.connect === 'function' && this.redis.status === 'wait') {
       await this.redis.connect().catch((error: unknown) => {
         this.logRedisDegraded('connect', error);
@@ -141,6 +147,10 @@ export class PartnerRateLimitService implements OnModuleInit, OnModuleDestroy {
     const limit = customLimitPerMinute ?? getDefaultPartnerRateLimit();
     const windowMs = getPartnerRateLimitWindowSeconds() * 1000;
     const key = `${KEY_QUOTA_PREFIX}${apiKeyId}`;
+
+    if (!this.redis) {
+      return this.consumeApiKeyQuotaInMemory(apiKeyId, limit, windowMs);
+    }
 
     try {
       const raw = await this.redis.eval(INCREMENT_WINDOW_SCRIPT, 1, key, String(windowMs));
@@ -165,22 +175,7 @@ export class PartnerRateLimitService implements OnModuleInit, OnModuleDestroy {
           retryable: true,
         });
       }
-      const now = Date.now();
-      const entry = consumeLocalWindow(
-        this.localQuotaWindows,
-        PARTNER_RATE_LIMIT_FALLBACK_MAX_KEYS,
-        apiKeyId,
-        windowMs,
-        now,
-      );
-      const remainingMs = Math.max(1, entry.resetAtMs - now);
-      return {
-        allowed: entry.count <= limit,
-        limit,
-        remaining: Math.max(0, limit - entry.count),
-        resetAtEpochSeconds: Math.ceil(entry.resetAtMs / 1000),
-        retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)),
-      };
+      return this.consumeApiKeyQuotaInMemory(apiKeyId, limit, windowMs);
     }
   }
 
@@ -198,6 +193,10 @@ export class PartnerRateLimitService implements OnModuleInit, OnModuleDestroy {
           retryAfterSeconds: Math.max(1, Math.ceil((localEntry.resetAtMs - now) / 1000)),
         };
       }
+    }
+
+    if (!this.redis) {
+      return { blocked: false, retryAfterSeconds: 0 };
     }
 
     try {
@@ -238,6 +237,17 @@ export class PartnerRateLimitService implements OnModuleInit, OnModuleDestroy {
     const ipHash = hashClientIp(clientIp);
     const key = `${AUTH_FAIL_PREFIX}${ipHash}`;
 
+    if (!this.redis) {
+      consumeLocalWindow(
+        this.localAuthFailWindows,
+        PARTNER_AUTH_FAIL_FALLBACK_MAX_KEYS,
+        ipHash,
+        windowMs,
+        Date.now(),
+      );
+      return;
+    }
+
     try {
       await this.redis.eval(INCREMENT_WINDOW_SCRIPT, 1, key, String(windowMs));
     } catch (error) {
@@ -253,16 +263,42 @@ export class PartnerRateLimitService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (!this.redis) {
+      return;
+    }
     if (
       (this.redis.status === 'ready' || this.redis.status === undefined) &&
       typeof this.redis.quit === 'function'
     ) {
       await this.redis.quit().catch(() => {
-        this.redis.disconnect?.();
+        this.redis?.disconnect?.();
       });
       return;
     }
     this.redis.disconnect?.();
+  }
+
+  private consumeApiKeyQuotaInMemory(
+    apiKeyId: string,
+    limit: number,
+    windowMs: number,
+  ): PartnerRateLimitResult {
+    const now = Date.now();
+    const entry = consumeLocalWindow(
+      this.localQuotaWindows,
+      PARTNER_RATE_LIMIT_FALLBACK_MAX_KEYS,
+      apiKeyId,
+      windowMs,
+      now,
+    );
+    const remainingMs = Math.max(1, entry.resetAtMs - now);
+    return {
+      allowed: entry.count <= limit,
+      limit,
+      remaining: Math.max(0, limit - entry.count),
+      resetAtEpochSeconds: Math.ceil(entry.resetAtMs / 1000),
+      retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)),
+    };
   }
 
   private logRedisDegraded(operation: string, error: unknown): void {
@@ -279,3 +315,5 @@ export class PartnerRateLimitService implements OnModuleInit, OnModuleDestroy {
     );
   }
 }
+
+    

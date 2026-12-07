@@ -21,12 +21,12 @@ import { Prisma, type PartnerApiKeyStatus } from '@prisma/client';
 import { AdminAuditService } from '../../admin/audit/admin-audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
-  PARTNER_KEY_ENV_PREFIX,
   PARTNER_KEY_LAST_USED_DEBOUNCE_MS,
-  PARTNER_KEY_PATTERN,
   PARTNER_KEY_PREFIX_HEX_LENGTH,
   PARTNER_KEY_PREFIX_TOTAL_LENGTH,
   PARTNER_KEY_SECRET_HEX_LENGTH,
+  getPartnerKeyEnvPrefix,
+  getPartnerKeyPattern,
 } from '../partner-api.constants';
 import { PartnerApiException } from '../partner-api.exception';
 import type { AuthenticatedPartnerContext } from '../partner-api.types';
@@ -40,10 +40,13 @@ export interface GeneratedPartnerApiKey {
   keyHash: string;
 }
 
-export function generatePartnerApiKey(): GeneratedPartnerApiKey {
+export function generatePartnerApiKey(
+  env: NodeJS.ProcessEnv = process.env,
+): GeneratedPartnerApiKey {
+  const envPrefix = getPartnerKeyEnvPrefix(env);
   const prefixHex = randomBytes(PARTNER_KEY_PREFIX_HEX_LENGTH / 2).toString('hex');
   const secretHex = randomBytes(PARTNER_KEY_SECRET_HEX_LENGTH / 2).toString('hex');
-  const keyPrefix = `${PARTNER_KEY_ENV_PREFIX}${prefixHex}`;
+  const keyPrefix = `${envPrefix}${prefixHex}`;
   const rawKey = `${keyPrefix}_${secretHex}`;
   return {
     rawKey,
@@ -63,8 +66,11 @@ export function verifyPartnerApiKeyHash(rawKey: string, expectedHexHash: string)
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-export function extractPartnerKeyPrefix(rawKey: string): string | null {
-  if (!PARTNER_KEY_PATTERN.test(rawKey)) return null;
+export function extractPartnerKeyPrefix(
+  rawKey: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (!getPartnerKeyPattern(env).test(rawKey)) return null;
   return rawKey.slice(0, PARTNER_KEY_PREFIX_TOTAL_LENGTH);
 }
 
@@ -427,8 +433,11 @@ export class PartnerApiKeysService {
       },
     });
 
+    const expectedEnvPrefix = getPartnerKeyEnvPrefix();
+
     if (
       !record ||
+      !record.keyPrefix.startsWith(expectedEnvPrefix) ||
       !verifyPartnerApiKeyHash(rawKey, record.keyHash) ||
       record.status !== 'ACTIVE' ||
       (record.expiresAt !== null && record.expiresAt.getTime() <= Date.now())

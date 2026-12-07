@@ -1,6 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import type { Queue } from 'bullmq';
+import { isBackgroundJobsEnabled } from '../common/runtime-environment';
 import {
   ALERT_LOCATION_SILENCE_JOB,
   PURGE_EXPIRED_LOCATION_POINTS_JOB,
@@ -19,6 +20,7 @@ export class TrackingRetentionScheduler implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    if (!isBackgroundJobsEnabled()) return;
     await this.trackingQueue.upsertJobScheduler(
       'daily-location-history-retention',
       { pattern: '0 3 * * *', tz: 'America/Sao_Paulo' },

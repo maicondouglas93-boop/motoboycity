@@ -1,9 +1,9 @@
-import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { AdminPlatformSettingsModule } from '../admin/platform-settings/admin-platform-settings.module';
 import { RealtimeModule } from '../realtime/realtime.module';
 import { LivePresenceModule } from '../live-presence/live-presence.module';
 import { PushModule } from '../push/push.module';
+import { registerManagedQueue } from '../queue/queue.module';
 import { DISPATCH_QUEUE, DispatchService } from './dispatch.service';
 import { DispatchProcessor } from './dispatch.processor';
 import { DispatchScheduler } from './dispatch.scheduler';
@@ -13,7 +13,7 @@ import { DriverScheduleModule } from '../driver-schedule/driver-schedule.module'
 
 @Module({
   imports: [
-    BullModule.registerQueue({ name: DISPATCH_QUEUE }),
+    registerManagedQueue(DISPATCH_QUEUE),
     AdminPlatformSettingsModule,
     RealtimeModule,
     LivePresenceModule,

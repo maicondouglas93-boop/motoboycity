@@ -43,4 +43,21 @@ describe('HealthService', () => {
       checks: { postgres: 'error', redis: 'ok' },
     });
   });
+
+  it('em Sandbox verifica apenas Postgres e reporta redis: "disabled"', async () => {
+    const originalEnv = process.env['APP_ENVIRONMENT'];
+    try {
+      process.env['APP_ENVIRONMENT'] = 'sandbox';
+      await expect(service().ready()).resolves.toEqual({
+        status: 'ready',
+        checks: { postgres: 'ok', redis: 'disabled' },
+      });
+    } finally {
+      if (originalEnv === undefined) {
+        delete process.env['APP_ENVIRONMENT'];
+      } else {
+        process.env['APP_ENVIRONMENT'] = originalEnv;
+      }
+    }
+  });
 });

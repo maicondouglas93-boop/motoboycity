@@ -1,8 +1,9 @@
 import { Module } from '@nestjs/common';
-import { BullModule } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { buildRedisConnectionOptions } from '../../common/redis-connection';
+import { isRedisEnabled } from '../../common/runtime-environment';
+import { registerManagedQueue } from '../../queue/queue.module';
 import { AiqfomeClient } from './aiqfome-client';
 import { AiqfomeCredentialsService } from './aiqfome-credentials.service';
 import { CompanyAiqfomeController, PublicAiqfomeController } from './aiqfome.controller';
@@ -20,7 +21,7 @@ import { AiqfomeOutboundProcessor } from './aiqfome-outbound.processor';
   imports: [
     DeliveriesModule,
     IntegrationEventsModule,
-    BullModule.registerQueue({ name: AIQFOME_INBOUND_QUEUE }),
+    registerManagedQueue(AIQFOME_INBOUND_QUEUE),
   ],
   controllers: [CompanyAiqfomeController, PublicAiqfomeController],
   providers: [
@@ -37,10 +38,12 @@ import { AiqfomeOutboundProcessor } from './aiqfome-outbound.processor';
     {
       provide: AIQFOME_REDIS,
       useFactory: () =>
-        new Redis({
-          ...buildRedisConnectionOptions(),
-          maxRetriesPerRequest: 1,
-        }),
+        isRedisEnabled()
+          ? new Redis({
+              ...buildRedisConnectionOptions(),
+              maxRetriesPerRequest: 1,
+            })
+          : null,
     },
   ],
 })

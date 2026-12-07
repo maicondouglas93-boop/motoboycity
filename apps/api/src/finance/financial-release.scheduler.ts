@@ -1,6 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { Queue } from 'bullmq';
+import { isBackgroundJobsEnabled } from '../common/runtime-environment';
 import {
   CLOSE_COMPANY_INVOICES_JOB,
   FINANCE_QUEUE,
@@ -21,6 +22,7 @@ export class FinancialReleaseScheduler implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    if (!isBackgroundJobsEnabled()) return;
     await this.financeQueue.removeJobScheduler('weekly-driver-repasse-release');
     await this.financeQueue.upsertJobScheduler(
       'daily-driver-repasse-release',

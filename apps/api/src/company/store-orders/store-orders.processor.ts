@@ -1,6 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
+import { isSandboxEnvironment } from '../../common/runtime-environment';
 import { STORE_ORDERS_QUEUE, SWEEP_STORE_ORDERS_JOB } from './store-orders.queue';
 import { StoreOrdersService } from './store-orders.service';
 
@@ -13,6 +14,7 @@ export class StoreOrdersProcessor extends WorkerHost {
   }
 
   async process(job: Job): Promise<void> {
+    if (isSandboxEnvironment()) return;
     if (job.name === SWEEP_STORE_ORDERS_JOB) {
       await this.storeOrders.varrer();
       return;

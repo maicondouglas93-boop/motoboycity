@@ -1,5 +1,6 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { sendNotification } from 'web-push';
+import { isSandboxEnvironment } from '../common/runtime-environment';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -58,6 +59,12 @@ export class WebPushService implements OnModuleInit {
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit(): void {
+    if (isSandboxEnvironment()) {
+      this.credenciais = null;
+      this.logger.warn('Web Push bloqueado no ambiente Sandbox (APP_ENVIRONMENT=sandbox).');
+      return;
+    }
+
     this.credenciais = readWebPushCredentials(process.env);
     if (!this.credenciais) {
       this.logger.warn(
@@ -68,11 +75,11 @@ export class WebPushService implements OnModuleInit {
   }
 
   disponivel(): boolean {
-    return this.credenciais !== null;
+    return !isSandboxEnvironment() && this.credenciais !== null;
   }
 
   chavePublica(): string | null {
-    return this.credenciais?.publicKey ?? null;
+    return isSandboxEnvironment() ? null : (this.credenciais?.publicKey ?? null);
   }
 
   /**
@@ -81,6 +88,7 @@ export class WebPushService implements OnModuleInit {
    * da tabela; qualquer outra falha fica no log, e a inscrição continua.
    */
   async enviar(inscricoes: InscricaoDePush[], aviso: AvisoDePush): Promise<void> {
+    if (isSandboxEnvironment()) return;
     const credenciais = this.credenciais;
     if (!credenciais || inscricoes.length === 0) return;
     const payload = JSON.stringify(aviso);
@@ -110,6 +118,7 @@ export class WebPushService implements OnModuleInit {
     payload: string,
     credenciais: WebPushCredentials,
   ): Promise<void> {
+    if (isSandboxEnvironment()) return;
     await sendNotification(
       { endpoint: inscricao.endpoint, keys: { p256dh: inscricao.p256dh, auth: inscricao.auth } },
       payload,

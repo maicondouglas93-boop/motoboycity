@@ -23,6 +23,10 @@ import {
   withdrawalWeekdayLabel,
 } from './finance-release.utils';
 import { endOfDayInSaoPaulo, startOfDayInSaoPaulo } from '../common/sao-paulo-time';
+import {
+  assertNotSandboxOperation,
+  isSandboxEnvironment,
+} from '../common/runtime-environment';
 
 type WithdrawalStatus = 'PENDING' | 'APPROVED' | 'PAID' | 'REJECTED';
 
@@ -106,6 +110,7 @@ export class FinancialPayoutService {
     now = this.clock.now(),
     options: { includeLegacyWithoutReleaseAt?: boolean } = {},
   ): Promise<number> {
+    if (isSandboxEnvironment()) return 0;
     const includeLegacy = options.includeLegacyWithoutReleaseAt ?? false;
     const { withdrawalWeekday } = await this.platformSettings.get();
     const candidates = await this.prisma.walletTransaction.findMany({
@@ -170,6 +175,7 @@ export class FinancialPayoutService {
     user: User,
     payload: RequestWithdrawalPayload,
   ): Promise<WithdrawalRequestItem> {
+    assertNotSandboxOperation('finance-driver-withdrawal');
     const now = this.clock.now();
     /**
      * O dia é configurável, e a decisão continua sendo do SERVIDOR.
@@ -358,6 +364,7 @@ export class FinancialPayoutService {
     withdrawalId: string,
     payload: ApproveWithdrawalPayload,
   ): Promise<WithdrawalRequestItem> {
+    assertNotSandboxOperation('finance-driver-withdrawal');
     return this.changeStatus({
       admin,
       withdrawalId,
@@ -372,6 +379,7 @@ export class FinancialPayoutService {
     withdrawalId: string,
     payload: MarkWithdrawalPaidPayload,
   ): Promise<WithdrawalRequestItem> {
+    assertNotSandboxOperation('finance-driver-withdrawal');
     return this.withSerializableTransaction(async (tx) => {
       const current = await tx.withdrawalRequest.findUnique({ where: { id: withdrawalId } });
       if (!current) throw new NotFoundException('Solicitação de saque não encontrada.');
@@ -418,6 +426,7 @@ export class FinancialPayoutService {
     withdrawalId: string,
     payload: RejectWithdrawalPayload,
   ): Promise<WithdrawalRequestItem> {
+    assertNotSandboxOperation('finance-driver-withdrawal');
     return this.withSerializableTransaction(async (tx) => {
       const current = await tx.withdrawalRequest.findUnique({ where: { id: withdrawalId } });
       if (!current) throw new NotFoundException('Solicitação de saque não encontrada.');

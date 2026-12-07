@@ -1,6 +1,7 @@
 import { Logger, Module } from '@nestjs/common';
 import Redis from 'ioredis';
 import { buildRedisConnectionOptions } from '../common/redis-connection';
+import { isRedisEnabled } from '../common/runtime-environment';
 import { DeliveriesModule } from '../deliveries/deliveries.module';
 import { AdminPartnerKeysController } from './controllers/admin-partner-keys.controller';
 import { PartnerMeController } from './controllers/partner-me.controller';
@@ -39,6 +40,9 @@ import { PartnerRateLimitService } from './services/partner-rate-limit.service';
     {
       provide: PARTNER_API_REDIS,
       useFactory: () => {
+        if (!isRedisEnabled()) {
+          return null;
+        }
         const logger = new Logger('PartnerApiRedis');
         let lastErrorLogAt = 0;
         const client = new Redis({

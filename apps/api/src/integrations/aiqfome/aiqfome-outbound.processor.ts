@@ -1,5 +1,6 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
+import { isSandboxEnvironment } from '../../common/runtime-environment';
 import { INTEGRATION_OUTBOUND_QUEUE } from '../integration-events.module';
 import {
   AiqfomeOutboundService,
@@ -14,6 +15,7 @@ export class AiqfomeOutboundProcessor extends WorkerHost {
   }
 
   async process(job: Job<{ eventId?: string }>): Promise<void> {
+    if (isSandboxEnvironment()) return;
     if (job.name === SCAN_INTEGRATION_OUTBOX_JOB) {
       await this.outbound.enqueuePending();
       return;

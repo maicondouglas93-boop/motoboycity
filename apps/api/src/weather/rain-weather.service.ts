@@ -4,6 +4,7 @@ import type { SurchargeRainAutomation } from '@motoboycity/types';
 import { randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
 import { buildRedisConnectionOptions } from '../common/redis-connection';
+import { isBackgroundJobsEnabled, isRedisEnabled } from '../common/runtime-environment';
 import {
   advanceRainState,
   isAutomaticRainActive,
@@ -48,6 +49,7 @@ export class RainWeatherService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit(): void {
+    if (!isRedisEnabled() || !isBackgroundJobsEnabled()) return;
     if (!this.enabled || !this.configured) return;
     this.redis = new Redis({
       ...buildRedisConnectionOptions(),
