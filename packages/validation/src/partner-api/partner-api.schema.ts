@@ -33,10 +33,10 @@ const futureExpirationSchema = createFutureIsoDateTimeSchema(
   'A data de expiração deve estar no futuro.',
 );
 
-const partnerScheduledAtSchema = createFutureIsoDateTimeSchema(
-  'scheduledAt deve estar em ISO 8601 com fuso/UTC.',
-  'A data agendada deve estar no futuro.',
-);
+const partnerScheduledAtSchema = z.string().datetime({
+  offset: true,
+  message: 'scheduledAt deve estar em ISO 8601 com fuso/UTC.',
+});
 
 export const createPartnerApiKeySchema = z
   .object({

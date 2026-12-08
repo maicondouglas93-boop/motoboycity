@@ -140,7 +140,7 @@ describe('Partner API Zod schemas e contratos', () => {
         createPartnerDeliverySchema.safeParse({
           externalOrderId: 'VENDA-4',
           dropoffAddress: validDropoffAddress,
-          scheduledAt: '2020-01-01T10:00:00.000Z',
+          scheduledAt: 'data-inválida',
         }).success,
       ).toBe(false);
 
@@ -159,6 +159,16 @@ describe('Partner API Zod schemas e contratos', () => {
           customerPaymentMethod: 'BOLETO',
         }).success,
       ).toBe(false);
+    });
+
+    it('aceita data passada com fuso no schema para permitir a consulta de replay', () => {
+      expect(
+        createPartnerDeliverySchema.safeParse({
+          externalOrderId: 'VENDA-ANTIGA',
+          dropoffAddress: validDropoffAddress,
+          scheduledAt: '2020-01-01T10:00:00-03:00',
+        }).success,
+      ).toBe(true);
     });
 
     it('aceita Modo B sem endereço e com referenceAddress textual, mas rejeita dropoffAddress e lat/lng em referenceAddress', () => {

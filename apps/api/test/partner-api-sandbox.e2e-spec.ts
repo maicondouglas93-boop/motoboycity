@@ -1,8 +1,10 @@
+import { JwtService } from '@nestjs/jwt';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { createHash } from 'node:crypto';
 import request from 'supertest';
 import { AppModule } from './../src/app.module';
+import { credentialFingerprint } from './../src/auth/credential-fingerprint';
 import { configureApiHttp } from './../src/common/configure-api-http';
 import { SANDBOX_ENVIRONMENT_HEADER } from './../src/common/runtime-environment';
 import { resolveTrustProxy } from './../src/common/trust-proxy';
@@ -109,15 +111,16 @@ function assertSanitizedPayload(payload: unknown, sensitiveStrings: string[]): v
   }
 }
 
-function assertDisposableLocalDatabaseUrl(databaseUrl: string | undefined): void {
+function assertDisposableLocalDatabaseUrl(databaseUrl: string | undefined, variable: string): void {
   if (!databaseUrl) {
-    throw new Error('DATABASE_URL ausente na suíte E2E do Sandbox.');
+    throw new Error(`${variable} ausente na suíte E2E do Sandbox.`);
   }
   const parsed = new URL(databaseUrl);
-  if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') {
-    throw new Error(
-      `Recusado: DATABASE_URL (${parsed.hostname}) não aponta para banco local descartável.`,
-    );
+  if (
+    !['127.0.0.1', 'localhost'].includes(parsed.hostname) ||
+    !/(e2e|test)/i.test(parsed.pathname)
+  ) {
+    throw new Error(`Recusado: ${variable} precisa apontar para um banco local e2e/test descartável.`);
   }
 }
 
@@ -180,7 +183,8 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
     if (process.env['APP_ENVIRONMENT'] !== 'sandbox') {
       throw new Error('Recusado: esta suíte exige APP_ENVIRONMENT=sandbox.');
     }
-    assertDisposableLocalDatabaseUrl(process.env['DATABASE_URL']);
+    assertDisposableLocalDatabaseUrl(process.env['DATABASE_URL'], 'DATABASE_URL');
+    assertDisposableLocalDatabaseUrl(process.env['DIRECT_URL'], 'DIRECT_URL');
 
     for (const key of [
       ...FORBIDDEN_ENV_KEYS_TO_BLANK,
@@ -1199,6 +1203,44 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
       .expect(429);
     expect(throttled.body.error.code).toBe('RATE_LIMIT_EXCEEDED');
     expect(throttled.headers['retry-after']).toBeDefined();
+  });
+
+  it('bloqueia ajustes administrativos de entregas concluídas mesmo com JWT de administrador', async () => {
+    const server = app.getHttpServer();
+    const admin = await prisma.user.findUniqueOrThrow({ where: { id: systemUserId } });
+    const token = app.get(JwtService).sign({
+      sub: admin.id,
+      credentialVersion: credentialFingerprint(admin.passwordHash),
+    });
+    const created = await request(server)
+      .post('/partner/v1/deliveries')
+      .set('Authorization', `Bearer ${sandboxKey}`)
+      .send({
+        externalOrderId: `SBX-ADMIN-LOCK-${uniqueSuffix}`,
+        destinationKnownAtCreation: false,
+      })
+      .expect(201);
+    const id = created.body.id as string;
+    const completed = await prisma.delivery.update({
+      where: { id },
+      data: { status: 'COMPLETED' },
+    });
+
+    const update = await request(server)
+      .patch(`/admin/deliveries/${id}/values`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ reason: 'Ajuste de teste Sandbox', totalValue: 50, driverValue: 20 })
+      .expect(403);
+    expect(update.body.message).toContain('finance-update-completed-delivery-values');
+
+    const cancellation = await request(server)
+      .patch(`/admin/deliveries/${id}/cancel-completed`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ reason: 'Cancelamento de teste Sandbox' })
+      .expect(403);
+    expect(cancellation.body.message).toContain('finance-cancel-completed-delivery');
+
+    expect(await prisma.delivery.findUniqueOrThrow({ where: { id } })).toEqual(completed);
   });
 
   it('8. comprova zero ofertas, zero push, zero financeiro, zero Aiqfome outbound e zero eventos driver:* em WebSocket', async () => {

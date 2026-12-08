@@ -74,6 +74,9 @@ secrets nem conteúdo de `.env` em nenhum dos três.
 
 ## Implementada localmente (não publicada/homologada) — Partner API B2B (`v1`)
 
+- **Etapa 19A no worktree:** criação e cancelamento Partner confirmam o estado gravado quando a fila falha depois da transação. O cancelamento expira a oferta pendente na mesma transação, e a varredura existente recupera despacho e agendamento. Repetições idênticas de agendamentos retornam o mesmo ID após o horário.
+- **Etapa 19B no worktree:** a Partner API exige tarifa de retorno na tabela efetiva dos Modos A e B. O Sandbox confere as duas URLs de banco e bloqueia cancelamento de concluídas e ajuste de valores no Admin. O CI seleciona explicitamente as suítes operacional e Sandbox, com serviços descartáveis. Antes de liberar, falta confirmar a execução no GitHub Actions, acordar as tarifas por modalidade da farmácia e preparar os destinos aprovados no Sandbox hospedado.
+
 A **Partner API v1** (`apps/api/src/partner-api/`) é uma porta de entrada HTTP/JSON genérica e multi-parceiro sob `/partner/v1`, construída para integrar ERPs externos (inicialmente o Inovafarma, sob responsabilidade dos desenvolvedores do ERP) reutilizando integralmente o motor real de entregas (`DeliveriesService`), precificação (`PricingService`), despacho (`DispatchService`) e eventos Socket.IO — sem alterar painéis, loja online, Aiqfome ou app do motoboy.
 
 - **Estado atual:** implementada, documentada e validada localmente em ambiente descartável (PostgreSQL 17 + Redis 7), **ainda não publicada em branch remota, não homologada externamente e não implantada em produção**. Requer publicação controlada em branch de integração (para não acionar auto-deploy em `main`) e aplicação da migration aditiva `20261205140000_partner_api_credentials_and_links` (`partner_api_keys` e `partner_delivery_links`).

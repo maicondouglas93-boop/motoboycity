@@ -41,6 +41,11 @@ describe('Bootstrap isolado do Sandbox (AppModule sem Redis/BullMQ)', () => {
     'GOOGLE_MAPS_API_KEY',
     'GOOGLE_MAPS_SANDBOX_API_KEY',
     'PARTNER_RATE_LIMIT_FAILURE_MODE',
+    'DATABASE_URL',
+    'DIRECT_URL',
+    'SANDBOX_DATABASE_ENDPOINT',
+    'SANDBOX_DIRECT_DATABASE_ENDPOINT',
+    'SANDBOX_DATABASE_NAME',
   ] as const;
 
   const savedEnv = new Map<string, string | undefined>();
@@ -73,6 +78,11 @@ describe('Bootstrap isolado do Sandbox (AppModule sem Redis/BullMQ)', () => {
     process.env['JWT_SECRET'] = 'sandbox-bootstrap-test-secret-0123456789abcdef';
     process.env['REDIS_URL'] = 'redis://127.0.0.1:6399';
     process.env['PARTNER_RATE_LIMIT_FAILURE_MODE'] = 'fallback';
+    process.env['DATABASE_URL'] = 'postgresql://fixture@sb-pool.example.invalid/sb_test';
+    process.env['DIRECT_URL'] = 'postgresql://fixture@sb-direct.example.invalid/sb_test';
+    process.env['SANDBOX_DATABASE_ENDPOINT'] = 'sb-pool.example.invalid';
+    process.env['SANDBOX_DIRECT_DATABASE_ENDPOINT'] = 'sb-direct.example.invalid';
+    process.env['SANDBOX_DATABASE_NAME'] = 'sb_test';
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],

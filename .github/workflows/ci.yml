@@ -28,11 +28,11 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: motoboycity_ci
+          POSTGRES_DB: motoboycity_test_ci
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d motoboycity_ci"
+          --health-cmd "pg_isready -U postgres -d motoboycity_test_ci"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -47,10 +47,10 @@ jobs:
           --health-retries 10
 
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/motoboycity_ci?schema=public
-      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/motoboycity_ci?schema=public
-      REDIS_HOST: localhost
-      REDIS_PORT: 6379
+      APP_ENVIRONMENT: production
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/motoboycity_test_ci?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/motoboycity_test_ci?schema=public
+      REDIS_URL: redis://127.0.0.1:6379/0
       API_PORT: 3333
       JWT_SECRET: ci-only-jwt-secret-with-at-least-32-characters
       CORS_ORIGINS: http://localhost:3000,http://localhost:3001
@@ -98,7 +98,14 @@ jobs:
         run: pnpm --filter @motoboycity/driver-app exec jest --runInBand
 
       - name: API end-to-end tests
-        run: pnpm --filter @motoboycity/api test:e2e
+        run: >
+          pnpm --filter @motoboycity/api test:e2e --testTimeout 30000
+          --testPathIgnorePatterns 'partner-api-(operational-lifecycle|sandbox)[.]e2e-spec[.]ts$'
+
+      - name: Partner API operational end-to-end tests
+        run: >
+          pnpm --filter @motoboycity/api test:e2e --runTestsByPath
+          test/partner-api-operational-lifecycle.e2e-spec.ts --testTimeout 30000
 
       - name: Build API
         run: pnpm --filter @motoboycity/api run build
@@ -108,3 +115,54 @@ jobs:
 
       - name: Build admin panel
         run: pnpm --filter @motoboycity/admin-web run build
+
+  partner-sandbox:
+    name: Partner API Sandbox end-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: motoboycity_test_sandbox
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d motoboycity_test_sandbox"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      APP_ENVIRONMENT: sandbox
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/motoboycity_test_sandbox?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/motoboycity_test_sandbox?schema=public
+      SANDBOX_DATABASE_ENDPOINT: 127.0.0.1:5432
+      SANDBOX_DIRECT_DATABASE_ENDPOINT: 127.0.0.1:5432
+      SANDBOX_DATABASE_NAME: motoboycity_test_sandbox
+      JWT_SECRET: ci-only-sandbox-secret-with-at-least-32-characters
+      THROTTLE_LIMIT: '100000'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm and Node.js
+        uses: pnpm/setup@v2
+        with:
+          runtime: node@22.18.0
+          cache: true
+
+      - name: Build shared validation
+        run: pnpm --filter @motoboycity/validation build
+
+      - name: Apply migrations to the isolated Sandbox database
+        run: pnpm --filter @motoboycity/api run db:migrate:sandbox
+
+      - name: Partner API Sandbox end-to-end tests
+        run: >
+          pnpm --filter @motoboycity/api test:e2e --runTestsByPath
+          test/partner-api-sandbox.e2e-spec.ts --testTimeout 30000

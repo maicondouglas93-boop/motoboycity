@@ -131,10 +131,6 @@ export function assertSafeSandboxSeedEnv(env: NodeJS.ProcessEnv = process.env): 
     );
   }
 
-  if (!(env['DATABASE_URL'] ?? '').trim()) {
-    throw new Error('Recusado: defina DATABASE_URL apontando exclusivamente para o banco Sandbox.');
-  }
-
   for (const forbiddenKey of SANDBOX_FORBIDDEN_PROD_ENV_KEYS) {
     if ((env[forbiddenKey] ?? '').trim().length > 0) {
       throw new Error(

@@ -272,6 +272,10 @@ describe('sandbox-seed (Etapa 4)', () => {
     APP_ENVIRONMENT: 'sandbox',
     SANDBOX_SEED_CONFIRM: SANDBOX_SEED_CONFIRMATION_TOKEN,
     DATABASE_URL: 'postgresql://sandbox:sandbox@ep-sandbox-pooler.local/neondb?sslmode=require',
+    DIRECT_URL: 'postgresql://sandbox:sandbox@ep-sandbox-direct.local/neondb?sslmode=require',
+    SANDBOX_DATABASE_ENDPOINT: 'ep-sandbox-pooler.local',
+    SANDBOX_DIRECT_DATABASE_ENDPOINT: 'ep-sandbox-direct.local',
+    SANDBOX_DATABASE_NAME: 'neondb',
   };
 
   describe('travas de segurança contra execução acidental em produção', () => {
@@ -285,17 +289,24 @@ describe('sandbox-seed (Etapa 4)', () => {
       ).toThrow(/APP_ENVIRONMENT inválido/);
       expect(() =>
         assertSafeSandboxSeedEnv({
-          APP_ENVIRONMENT: 'sandbox',
-          DATABASE_URL: validEnv.DATABASE_URL,
+          ...validEnv,
+          SANDBOX_SEED_CONFIRM: undefined,
         }),
       ).toThrow(/SANDBOX_SEED_CONFIRM/);
       expect(() =>
         assertSafeSandboxSeedEnv({
-          APP_ENVIRONMENT: 'sandbox',
-          SANDBOX_SEED_CONFIRM: SANDBOX_SEED_CONFIRMATION_TOKEN,
+          ...validEnv,
           DATABASE_URL: '   ',
         }),
       ).toThrow(/DATABASE_URL/);
+    });
+
+    it('recusa o destino direto divergente antes de usar Prisma', async () => {
+      const { prisma } = createInMemoryPrisma();
+      await expect(
+        runSandboxSeed(prisma, { ...validEnv, DIRECT_URL: 'postgresql://fixture@other.invalid/neondb' }),
+      ).rejects.toThrow(/DIRECT_URL não corresponde/);
+      expect(prisma.driver.count).not.toHaveBeenCalled();
     });
 
     it('recusa se existir variável operacional de produção no ambiente', () => {

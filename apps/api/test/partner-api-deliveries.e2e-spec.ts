@@ -1,11 +1,18 @@
+import { getQueueToken } from '@nestjs/bullmq';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test, type TestingModule } from '@nestjs/testing';
+import { QueueEvents, type Queue } from 'bullmq';
 import { createHash } from 'node:crypto';
 import type Redis from 'ioredis';
 import request from 'supertest';
 import { AppModule } from './../src/app.module';
+import { buildRedisConnectionOptions } from './../src/common/redis-connection';
 import { DeliveriesService } from './../src/deliveries/deliveries.service';
-import { DispatchService } from './../src/dispatch/dispatch.service';
+import {
+  DISPATCH_QUEUE,
+  DispatchService,
+  SWEEP_DISPATCH_JOB,
+} from './../src/dispatch/dispatch.service';
 import {
   GoogleMapsApiError,
   GoogleMapsNoRouteError,
@@ -166,6 +173,7 @@ describe('Partner API Deliveries, Concurrency, Isolation & Failure Modes (e2e)',
   let app: NestExpressApplication;
   let prisma: PrismaService;
   let dispatchService: DispatchService;
+  let dispatchQueue: Queue;
   let deliveriesService: DeliveriesService;
   let partnerRedis: Redis;
   let religarTaxas: () => Promise<void> = async () => undefined;
@@ -255,6 +263,7 @@ describe('Partner API Deliveries, Concurrency, Isolation & Failure Modes (e2e)',
     app = moduleFixture.createNestApplication<NestExpressApplication>();
     prisma = moduleFixture.get(PrismaService);
     dispatchService = moduleFixture.get(DispatchService);
+    dispatchQueue = moduleFixture.get<Queue>(getQueueToken(DISPATCH_QUEUE));
     deliveriesService = moduleFixture.get(DeliveriesService);
     partnerRedis = moduleFixture.get<Redis>(PARTNER_API_REDIS);
     await app.init();
@@ -414,6 +423,8 @@ describe('Partner API Deliveries, Concurrency, Isolation & Failure Modes (e2e)',
       .send({
         driverCommissionPercentage: 80,
         dispatchOfferTimeoutSeconds: 120,
+        collectionProximityRadiusMeters: null,
+        deliveryProximityRadiusMeters: null,
         returnProximityRadiusMeters: 100,
         businessHoursEnabled: false,
       })
@@ -733,6 +744,346 @@ describe('Partner API Deliveries, Concurrency, Isolation & Failure Modes (e2e)',
       expect(dispatchSpy).not.toHaveBeenCalled();
       expect(realtimeMock.emitDeliveryUpdated).not.toHaveBeenCalled();
       expect(realtimeMock.emitAdminActivity).not.toHaveBeenCalled();
+    });
+  });
+
+  it('exige tarifa de devolução na tabela efetiva nos Modos A e B e preserva a criação Company', async () => {
+    const general = await prisma.pricingTable.findFirstOrThrow({
+      where: { serviceTypeId, companyId: null, active: true },
+    });
+    expect(general.returnFee).not.toBeNull();
+    const effective = await prisma.pricingTable.create({
+      data: {
+        companyId: companyAId,
+        regionId: general.regionId,
+        serviceTypeId,
+        baseFee: general.baseFee,
+        perKmFee: general.perKmFee,
+        returnFee: null,
+      },
+    });
+
+    try {
+      for (const destinationKnownAtCreation of [true, false]) {
+        const externalOrderId = `SEM-RETORNO-${destinationKnownAtCreation}-${uniqueSuffix}`;
+        const rejected = await request(app.getHttpServer())
+          .post('/partner/v1/deliveries')
+          .set('Authorization', `Bearer ${inovaCompanyAKey}`)
+          .send({
+            externalOrderId,
+            destinationKnownAtCreation,
+            dropoffAddress: destinationKnownAtCreation ? makeDropoff(5) : undefined,
+            requiresReturn: false,
+          })
+          .expect(422);
+        expect(rejected.body.error).toMatchObject({ code: 'RETURN_NOT_SUPPORTED', retryable: false });
+        expect(await prisma.delivery.count({ where: { companyId: companyAId, externalOrderNumber: externalOrderId } })).toBe(0);
+        expect(await prisma.partnerDeliveryLink.count({ where: { companyId: companyAId, externalOrderId } })).toBe(0);
+      }
+      expect(mapsStub.getDistance).not.toHaveBeenCalled();
+      expect(realtimeMock.emitDeliveryUpdated).not.toHaveBeenCalled();
+
+      const manual = await request(app.getHttpServer())
+        .post('/deliveries')
+        .set('Authorization', `Bearer ${companyAToken}`)
+        .send({ serviceTypeId, dropoffAddress: makeDropoff(6), requiresReturn: false })
+        .expect(201);
+      expect(manual.body).toMatchObject({ requiresReturn: false, returnValue: null });
+    } finally {
+      await prisma.pricingTable.delete({ where: { id: effective.id } });
+    }
+  });
+
+  describe('Efeitos da fila após a persistência', () => {
+    function createPartnerOrder(externalOrderId: string, scheduledAt?: string) {
+      return request(app.getHttpServer())
+        .post('/partner/v1/deliveries')
+        .set('Authorization', `Bearer ${inovaCompanyAKey}`)
+        .set('Idempotency-Key', `idem-${externalOrderId}`)
+        .send({ externalOrderId, destinationKnownAtCreation: false, scheduledAt });
+    }
+
+    function cancelPartnerOrder(deliveryId: string) {
+      return request(app.getHttpServer())
+        .post(`/partner/v1/deliveries/${deliveryId}/cancel`)
+        .set('Authorization', `Bearer ${inovaCompanyAKey}`)
+        .send({});
+    }
+
+    async function withoutDispatchRedis<T>(test: () => Promise<T>): Promise<T> {
+      // Desconecta só o produtor da fila usado pela API. O Redis descartável,
+      // o worker e a conexão usada pela presença continuam reais.
+      const client = await dispatchQueue.client;
+      const disconnected = new Promise<void>((resolve) => {
+        client.once('end', () => resolve());
+      });
+      client.disconnect();
+      await disconnected;
+      try {
+        return await test();
+      } finally {
+        await client.connect();
+      }
+    }
+
+    async function withDispatchEvents(test: (events: QueueEvents) => Promise<void>) {
+      const events = new QueueEvents(DISPATCH_QUEUE, {
+        connection: { ...buildRedisConnectionOptions(), maxRetriesPerRequest: null },
+      });
+      try {
+        await events.waitUntilReady();
+        await test(events);
+      } finally {
+        await events.close();
+      }
+    }
+
+    it('persiste apesar da falha de despacho e recupera uma única oferta pelo worker após reconexão', async () => {
+      await setDriverAvailability('AVAILABLE');
+      const externalOrderId = `FILA-IMEDIATA-${uniqueSuffix}`;
+      const deliveryId = await withoutDispatchRedis(async () => {
+        const created = await createPartnerOrder(externalOrderId).expect(201);
+        const id = created.body.id as string;
+        expect(created.body.status).toBe('AWAITING_DRIVER');
+        expect(await prisma.deliveryOffer.count({ where: { deliveryId: id } })).toBe(0);
+        expect(realtimeMock.emitToDriver).not.toHaveBeenCalledWith(
+          driverId,
+          'delivery:offer',
+          expect.objectContaining({ deliveryId: id }),
+        );
+        const replay = await createPartnerOrder(externalOrderId).expect(200);
+        expect(replay.headers['x-idempotency-replayed']).toBe('true');
+        expect(replay.body.id).toBe(id);
+        return id;
+      });
+
+      await withDispatchEvents(async (events) => {
+        expect(await dispatchQueue.getJobScheduler('dispatch-sweep-every-minute')).toBeDefined();
+        const sweep = await dispatchQueue.add(SWEEP_DISPATCH_JOB, {});
+        await sweep.waitUntilFinished(events, 10_000);
+        const secondSweep = await dispatchQueue.add(SWEEP_DISPATCH_JOB, {});
+        await secondSweep.waitUntilFinished(events, 10_000);
+      });
+      const offers = await prisma.deliveryOffer.findMany({ where: { deliveryId } });
+      expect(offers).toHaveLength(1);
+      expect(offers[0]).toMatchObject({ driverId, response: 'PENDING' });
+      expect(
+        realtimeMock.emitToDriver.mock.calls.filter(
+          ([, event, payload]) => event === 'delivery:offer' && payload?.deliveryId === deliveryId,
+        ),
+      ).toHaveLength(1);
+    });
+
+    it('persiste apesar da falha de agendamento e a varredura recupera o job na fila real', async () => {
+      const scheduledAt = new Date(Date.now() + 8_000).toISOString();
+      const externalOrderId = `FILA-AGENDADA-${uniqueSuffix}`;
+      const deliveryId = await withoutDispatchRedis(async () => {
+        const created = await createPartnerOrder(externalOrderId, scheduledAt).expect(201);
+        expect(created.body.status).toBe('SCHEDULED');
+        return created.body.id as string;
+      });
+      expect(await dispatchQueue.getJob(`activate-${deliveryId}`)).toBeUndefined();
+
+      await withDispatchEvents(async (events) => {
+        const sweep = await dispatchQueue.add(SWEEP_DISPATCH_JOB, {});
+        await sweep.waitUntilFinished(events, 10_000);
+        const activation = await dispatchQueue.getJob(`activate-${deliveryId}`);
+        expect(activation).toBeDefined();
+        expect(await prisma.delivery.findUniqueOrThrow({ where: { id: deliveryId } })).toMatchObject({
+          status: 'SCHEDULED',
+        });
+        expect(await prisma.deliveryOffer.count({ where: { deliveryId } })).toBe(0);
+        await activation!.waitUntilFinished(events, 12_000);
+        const processed = await dispatchQueue.getJob(`activate-${deliveryId}`);
+        expect(processed?.processedOn).toBeGreaterThanOrEqual(Date.parse(scheduledAt));
+      });
+      expect(await prisma.delivery.findUniqueOrThrow({ where: { id: deliveryId } })).toMatchObject({
+        status: 'AWAITING_DRIVER',
+      });
+      expect(
+        await prisma.deliveryStatusHistory.count({
+          where: { deliveryId, toStatus: 'AWAITING_DRIVER' },
+        }),
+      ).toBe(1);
+    }, 25_000);
+
+    it('expira e notifica uma oferta cancelada mesmo quando falha a remoção do timeout', async () => {
+      await setDriverAvailability('AVAILABLE');
+      const created = await createPartnerOrder(`FILA-CANCEL-OFERTA-${uniqueSuffix}`).expect(201);
+      const deliveryId = created.body.id as string;
+      const offer = await prisma.deliveryOffer.findFirstOrThrow({
+        where: { deliveryId, response: 'PENDING' },
+      });
+      await withoutDispatchRedis(async () => {
+        const cancelled = await cancelPartnerOrder(deliveryId).expect(200);
+        expect(cancelled.body.status).toBe('CANCELLED');
+        expect(
+          await prisma.deliveryOffer.findUniqueOrThrow({ where: { id: offer.id } }),
+        ).toMatchObject({ response: 'EXPIRED' });
+        expect(realtimeMock.emitToDriver).toHaveBeenCalledWith(driverId, 'delivery:offer-cancelled', {
+          offerId: offer.id,
+        });
+      });
+      expect(await dispatchQueue.getJob(`expire-${offer.id}`)).toBeDefined();
+      const replay = await cancelPartnerOrder(deliveryId).expect(200);
+      expect(replay.body.status).toBe('CANCELLED');
+      expect(
+        await prisma.deliveryStatusHistory.count({ where: { deliveryId, toStatus: 'CANCELLED' } }),
+      ).toBe(1);
+    });
+
+    it('retorna o cancelamento persistido e o job de ativação remanescente não reabre a entrega', async () => {
+      const scheduledAt = new Date(Date.now() + 6_000).toISOString();
+      const created = await createPartnerOrder(`FILA-CANCEL-JOB-${uniqueSuffix}`, scheduledAt).expect(
+        201,
+      );
+      const deliveryId = created.body.id as string;
+      const jobId = `activate-${deliveryId}`;
+      expect(await dispatchQueue.getJob(jobId)).toBeDefined();
+      await withoutDispatchRedis(async () => {
+        const cancelled = await cancelPartnerOrder(deliveryId).expect(200);
+        expect(cancelled.body.status).toBe('CANCELLED');
+      });
+      await withDispatchEvents(async (events) => {
+        const remainingJob = await dispatchQueue.getJob(jobId);
+        expect(remainingJob).toBeDefined();
+        await remainingJob!.waitUntilFinished(events, 12_000);
+      });
+      const delivery = await prisma.delivery.findUniqueOrThrow({
+        where: { id: deliveryId },
+        include: { statusHistory: { orderBy: { changedAt: 'asc' } } },
+      });
+      expect(delivery.status).toBe('CANCELLED');
+      expect(delivery.statusHistory.map((event) => event.toStatus)).toEqual([
+        'SCHEDULED',
+        'CANCELLED',
+      ]);
+      expect(await prisma.deliveryOffer.count({ where: { deliveryId } })).toBe(0);
+    }, 25_000);
+
+    it('faz rollback do cancelamento quando a expiração da oferta falha dentro da transação', async () => {
+      await setDriverAvailability('AVAILABLE');
+      const created = await createPartnerOrder(`FILA-CANCEL-ROLLBACK-${uniqueSuffix}`).expect(201);
+      const deliveryId = created.body.id as string;
+      const expire = dispatchService.expirePendingOfferForDelivery.bind(dispatchService);
+      jest.spyOn(dispatchService, 'expirePendingOfferForDelivery')
+        .mockImplementationOnce(async (id, tx) => {
+          expect(await expire(id, tx)).not.toBeNull();
+          throw new Error('SIMULATED_DB_TX_FAILURE');
+        });
+      await cancelPartnerOrder(deliveryId).expect(500);
+      expect(await prisma.delivery.findUniqueOrThrow({ where: { id: deliveryId } })).toMatchObject({
+        status: 'AWAITING_DRIVER',
+      });
+      expect(
+        await prisma.deliveryStatusHistory.count({ where: { deliveryId, toStatus: 'CANCELLED' } }),
+      ).toBe(0);
+      expect(await prisma.deliveryOffer.count({ where: { deliveryId, response: 'PENDING' } })).toBe(
+        1,
+      );
+      expect(realtimeMock.emitToDriver).not.toHaveBeenCalledWith(
+        driverId,
+        'delivery:offer-cancelled',
+        expect.anything(),
+      );
+    });
+
+    it('repete o cancelamento se o despacho gravar uma oferta durante a primeira tentativa', async () => {
+      const created = await createPartnerOrder(`FILA-CANCEL-NOVA-OFERTA-${uniqueSuffix}`).expect(201);
+      const deliveryId = created.body.id as string;
+      const expire = dispatchService.expirePendingOfferForDelivery.bind(dispatchService);
+      const expiry = jest.spyOn(dispatchService, 'expirePendingOfferForDelivery')
+        .mockImplementationOnce(async (id, tx) => {
+          const offer = await expire(id, tx);
+          expect(offer).toBeNull();
+          await setDriverAvailability('AVAILABLE');
+          expect(await prisma.deliveryOffer.count({ where: { deliveryId, response: 'PENDING' } }))
+            .toBe(1);
+          return offer;
+        });
+
+      const cancelled = await cancelPartnerOrder(deliveryId).expect(200);
+      expect(cancelled.body.status).toBe('CANCELLED');
+      expect(expiry).toHaveBeenCalledTimes(2);
+      expect(await prisma.deliveryOffer.findMany({ where: { deliveryId } }))
+        .toEqual([expect.objectContaining({ response: 'EXPIRED' })]);
+      expect(await prisma.deliveryStatusHistory.count({ where: { deliveryId, toStatus: 'CANCELLED' } }))
+        .toBe(1);
+    });
+
+    it('preserva a resposta existente do Company quando o despacho falha após a gravação', async () => {
+      const externalOrderNumber = `COMPANY-FILA-${uniqueSuffix}`;
+      jest
+        .spyOn(dispatchService, 'dispatchDelivery')
+        .mockRejectedValueOnce(new Error('Redis de teste'));
+      await request(app.getHttpServer())
+        .post('/deliveries')
+        .set('Authorization', `Bearer ${companyAToken}`)
+        .send({ serviceTypeId, externalOrderNumber, destinationKnownAtCreation: false })
+        .expect(500);
+      const delivery = await prisma.delivery.findFirstOrThrow({
+        where: { companyId: companyAId, externalOrderNumber },
+        include: { partnerDeliveryLink: true },
+      });
+      expect(delivery.status).toBe('AWAITING_DRIVER');
+      expect(delivery.partnerDeliveryLink).toBeNull();
+    });
+  });
+
+  describe('Agendamento e replay depois do horário', () => {
+    it.each([
+      ['data passada', '2000-01-01T12:00:00.000Z'],
+      ['data malformada', 'hora inválida'],
+    ])('rejeita novo agendamento com %s sem gravar a entrega', async (scenario, scheduledAt) => {
+      const externalOrderId = `SCHEDULE-INVALIDO-${scenario}-${uniqueSuffix}`;
+      const result = await request(app.getHttpServer())
+        .post('/partner/v1/deliveries')
+        .set('Authorization', `Bearer ${inovaCompanyAKey}`)
+        .send({ externalOrderId, destinationKnownAtCreation: false, scheduledAt })
+        .expect(400);
+      expect(result.body.error).toMatchObject({
+        code: 'VALIDATION_ERROR',
+        details: [expect.objectContaining({ field: 'scheduledAt' })],
+      });
+      expect(
+        await prisma.partnerDeliveryLink.count({ where: { companyId: companyAId, externalOrderId } }),
+      ).toBe(0);
+    });
+
+    it('reproduz a entrega original após o horário e mantém conflitos sem gerar novos jobs', async () => {
+      const scheduledAt = new Date(Date.now() + 3_600_000).toISOString();
+      const externalOrderId = `SCHEDULE-REPLAY-${uniqueSuffix}`;
+      const payload = { externalOrderId, destinationKnownAtCreation: false, scheduledAt };
+      const key = `idem-${externalOrderId}`;
+      const send = (body: typeof payload & { urgent?: boolean }, idempotencyKey?: string) => {
+        const req = request(app.getHttpServer())
+          .post('/partner/v1/deliveries')
+          .set('Authorization', `Bearer ${inovaCompanyAKey}`);
+        if (idempotencyKey) req.set('Idempotency-Key', idempotencyKey);
+        return req.send(body);
+      };
+      const schedule = jest.spyOn(dispatchService, 'scheduleActivation');
+      const original = await send(payload, key).expect(201);
+      const deliveryId = original.body.id as string;
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(scheduledAt) + 1);
+      try {
+        const replay = await send(payload, key).expect(200);
+        expect(replay.headers['x-idempotency-replayed']).toBe('true');
+        expect(replay.body.id).toBe(deliveryId);
+        const conflictByKey = await send({ ...payload, urgent: true }, key).expect(409);
+        expect(conflictByKey.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+        const conflictByExternalId = await send({ ...payload, urgent: true }).expect(409);
+        expect(conflictByExternalId.body.error.code).toBe('EXTERNAL_ORDER_CONFLICT');
+      } finally {
+        clock.mockRestore();
+      }
+      expect(schedule).toHaveBeenCalledTimes(1);
+      expect(await prisma.deliveryOffer.count({ where: { deliveryId } })).toBe(0);
+      expect(
+        await prisma.partnerDeliveryLink.count({ where: { companyId: companyAId, externalOrderId } }),
+      ).toBe(1);
+      expect(await dispatchQueue.getJob(`activate-${deliveryId}`)).toBeDefined();
+      await releaseDelivery(deliveryId);
     });
   });
 

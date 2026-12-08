@@ -911,6 +911,13 @@ motor financeiro paralelo nem interferência no fluxo legado do Aiqfome.
   por recuperação de `P2002` fora da transação abortada.
 - **Modos:** A (endereço textual geocodificado pelo backend; coordenadas do parceiro
   são recusadas) e B (`PENDING_DELIVERY`, preço pelo GPS do motoboy na conclusão).
+- A criação Partner exige tarifa de retorno na tabela efetiva da modalidade para
+  suportar devolução após insucesso na entrega. A cobrança continua seguindo a
+  transição operacional existente.
+- O Sandbox confere os destinos de `DATABASE_URL` e `DIRECT_URL` antes de
+  iniciar a API, aplicar migrations pelo comando próprio ou executar o seed.
+  Cancelamento administrativo de uma entrega concluída e ajuste de valores
+  são bloqueados no Sandbox antes das transações financeiras.
 - Contratos internos, segurança e guia de E2E/homologação em `docs/partner-api.md`;
   kit externo para integradores em `docs/integrations/partner-api-developer-guide.md`,
   `docs/openapi/partner-api.yaml`,

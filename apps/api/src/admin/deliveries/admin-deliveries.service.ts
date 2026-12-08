@@ -584,6 +584,7 @@ export class AdminDeliveriesService {
     deliveryId: string,
     payload: AdminCancelCompletedDeliveryPayload,
   ): Promise<DeliveryDetail> {
+    assertNotSandboxOperation('finance-cancel-completed-delivery');
     await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const delivery = await tx.delivery.findUnique({
         where: { id: deliveryId },
@@ -663,6 +664,7 @@ export class AdminDeliveriesService {
     deliveryId: string,
     payload: AdminUpdateCompletedDeliveryValuesPayload,
   ): Promise<DeliveryDetail> {
+    assertNotSandboxOperation('finance-update-completed-delivery-values');
     await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const delivery = await tx.delivery.findUnique({
         where: { id: deliveryId },

@@ -7,6 +7,15 @@ import {
 } from './runtime-environment';
 
 describe('runtime-environment', () => {
+  const sandbox = {
+    APP_ENVIRONMENT: 'sandbox',
+    SANDBOX_DATABASE_ENDPOINT: 'sb-pool.example.invalid',
+    SANDBOX_DIRECT_DATABASE_ENDPOINT: 'sb-direct.example.invalid:5444',
+    SANDBOX_DATABASE_NAME: 'sb_test',
+    DATABASE_URL: 'postgresql://fixture@sb-pool.example.invalid:5432/sb_test?sslmode=require',
+    DIRECT_URL: 'postgresql://fixture@sb-direct.example.invalid:5444/sb_test',
+  };
+
   it('mantém production por padrão quando APP_ENVIRONMENT está ausente ou vazio', () => {
     expect(resolveAppEnvironment({})).toBe('production');
     expect(resolveAppEnvironment({ APP_ENVIRONMENT: '' })).toBe('production');
@@ -48,10 +57,10 @@ describe('runtime-environment', () => {
   });
 
   it('rejeita combinações contraditórias no modo sandbox', () => {
-    expect(assertValidRuntimeEnvironment({ APP_ENVIRONMENT: 'sandbox' })).toBe('sandbox');
+    expect(assertValidRuntimeEnvironment(sandbox)).toBe('sandbox');
     expect(
       assertValidRuntimeEnvironment({
-        APP_ENVIRONMENT: 'sandbox',
+        ...sandbox,
         PARTNER_RATE_LIMIT_FAILURE_MODE: 'fallback',
         ASAAS_ENVIRONMENT: 'sandbox',
       }),
@@ -70,5 +79,39 @@ describe('runtime-environment', () => {
         PARTNER_RATE_LIMIT_FAILURE_MODE: 'fail-closed',
       }),
     ).toThrow(/fail-closed/);
+  });
+
+  it.each([
+    'SANDBOX_DATABASE_NAME',
+    'SANDBOX_DATABASE_ENDPOINT',
+    'SANDBOX_DIRECT_DATABASE_ENDPOINT',
+    'DATABASE_URL',
+    'DIRECT_URL',
+  ])('rejeita a ausência de %s antes de inicializar o Sandbox', (variable) => {
+    expect(() =>
+      assertValidRuntimeEnvironment({ ...sandbox, [variable]: undefined }),
+    ).toThrow(variable);
+  });
+
+  it.each([
+    ['host pooled diferente', 'DATABASE_URL', 'postgresql://fixture@other.example.invalid/sb_test'],
+    ['outro banco', 'DATABASE_URL', 'postgresql://fixture@sb-pool.example.invalid/other_db'],
+    ['porta direta diferente', 'DIRECT_URL', 'postgresql://fixture@sb-direct.example.invalid/sb_test'],
+    ['host substituído pela query', 'DATABASE_URL', sandbox.DATABASE_URL + '&host=other.example.invalid'],
+    ['protocolo inválido', 'DATABASE_URL', 'https://sb-pool.example.invalid/sb_test'],
+  ])('rejeita %s', (_case, variable, value) => {
+    expect(() =>
+      assertValidRuntimeEnvironment({ ...sandbox, [variable]: value }),
+    ).toThrow(`${variable} não corresponde ao destino autorizado do Sandbox`);
+  });
+
+  it('recusa URL malformada sem incluir seu conteúdo na exceção', () => {
+    expect(() =>
+      assertValidRuntimeEnvironment({ ...sandbox, DATABASE_URL: 'postgresql://[fixture-invalida' }),
+    ).toThrow(/^DATABASE_URL está inválida no Sandbox\.$/);
+  });
+
+  it('preserva a inicialização em produção sem as variáveis de banco do Sandbox', () => {
+    expect(assertValidRuntimeEnvironment({ APP_ENVIRONMENT: 'production' })).toBe('production');
   });
 });

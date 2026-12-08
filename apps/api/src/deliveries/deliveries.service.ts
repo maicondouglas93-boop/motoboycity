@@ -45,7 +45,8 @@ import { Prisma } from '@prisma/client';
 import type { Delivery, DeliveryFailureReason, DeliveryStatus, User } from '@prisma/client';
 import { AdminPlatformSettingsService } from '../admin/platform-settings/admin-platform-settings.service';
 import { haversineDistanceMeters } from '../common/haversine';
-import { DispatchService } from '../dispatch/dispatch.service';
+import { isSandboxEnvironment } from '../common/runtime-environment';
+import { DispatchService, withPartnerDispatchDeadline } from '../dispatch/dispatch.service';
 import { FinanceLedgerService } from '../finance/finance-ledger.service';
 import { ReturnNotSupportedError } from '../pricing/pricing-calculator';
 import { PricingService, type PricingQuoteInput } from '../pricing/pricing.service';
@@ -118,6 +119,7 @@ interface SystemCreationMetadata {
   integrationId?: string;
   externalOrderId?: string;
   onCreatedInTx?: (tx: Prisma.TransactionClient, delivery: Delivery) => Promise<void>;
+  partnerApi?: true;
 }
 
 const DELIVERY_DETAIL_INCLUDE = Prisma.validator<Prisma.DeliveryInclude>()({
@@ -326,6 +328,8 @@ export type PartnerCancelOutcome =
   | 'NOT_CANCELLABLE'
   | 'NOT_FOUND';
 
+class PartnerCancellationRace extends Error {}
+
 export interface DeliveryBatchDetail {
   batchId: string;
   deliveries: DeliveryDetail[];
@@ -490,12 +494,13 @@ export class DeliveriesService {
         companyId: company.id,
         regionId: company.regionId,
         serviceTypeId: input.serviceTypeId,
-        requiresReturn: input.requiresReturn,
+        // Mesmo sem retorno planejado, um insucesso após a coleta exige devolução.
+        requiresReturn: true,
       });
     } catch (error) {
       if (error instanceof ReturnNotSupportedError) {
         throw new UnprocessableEntityException({
-          message: error.message,
+          message: 'Configure a taxa de retorno da modalidade para criar entregas pela Partner API.',
           code: 'RETURN_NOT_SUPPORTED',
         });
       }
@@ -539,6 +544,7 @@ export class DeliveriesService {
     };
 
     const detail = await this.createForResolvedCompany(null, company, payload, {
+      partnerApi: true,
       historyNote: `Pedido criado via Partner API (${input.partnerSystem}, chave ${input.keyPrefix}).`,
       onCreatedInTx: async (tx, delivery) => {
         await tx.partnerDeliveryLink.create({
@@ -1238,10 +1244,16 @@ export class DeliveriesService {
       throw error;
     }
 
-    if (initialStatus === 'AWAITING_DRIVER') {
-      await this.dispatchService.dispatchDelivery(created.id);
+    const dispatch = () =>
+      initialStatus === 'AWAITING_DRIVER'
+        ? this.dispatchService.dispatchDelivery(created.id)
+        : this.dispatchService.scheduleActivation(created.id, new Date(payload.scheduledAt!));
+    if (system?.partnerApi) {
+      // A varredura retoma a entrega se a fila falhar depois do commit.
+      const operation = initialStatus === 'SCHEDULED' ? 'agendar despacho' : 'despachar';
+      await this.runPartnerPostCommitEffect(created.id, operation, dispatch);
     } else {
-      await this.dispatchService.scheduleActivation(created.id, new Date(payload.scheduledAt!));
+      await dispatch();
     }
 
     let detail: DeliveryDetail;
@@ -2366,29 +2378,69 @@ export class DeliveriesService {
       driver: { user: { name: string } } | null;
     },
     note: string,
-    extraWhere?: Prisma.DeliveryWhereInput,
+    partnerWhere?: Prisma.DeliveryWhereInput,
   ): Promise<boolean> {
     const changedAt = new Date();
-    const changed = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.delivery.updateMany({
-        where: { id: delivery.id, status: delivery.status, ...extraWhere },
-        data: { status: 'CANCELLED', statusChangedAt: changedAt },
+    const expireOffer =
+      partnerWhere && delivery.status === 'AWAITING_DRIVER' && !isSandboxEnvironment();
+    const cancellation = await this.prisma
+      .$transaction(async (tx) => {
+        // O aceite disputa primeiro a oferta e depois a entrega. Manter a
+        // mesma ordem evita o deadlock quando os dois tentam mudar o estado.
+        const offer = expireOffer
+          ? await this.dispatchService.expirePendingOfferForDelivery(delivery.id, tx)
+          : null;
+        const updated = await tx.delivery.updateMany({
+          where: { id: delivery.id, status: delivery.status, ...partnerWhere },
+          data: { status: 'CANCELLED', statusChangedAt: changedAt },
+        });
+        if (updated.count !== 1) {
+          if (offer) throw new PartnerCancellationRace();
+          return null;
+        }
+        if (expireOffer && !offer) {
+          // O despacho pode ter gravado uma oferta enquanto adquiríamos o lock
+          // da entrega. Reverta e releia para expirar a oferta na ordem acima.
+          const newOffer = await tx.deliveryOffer.findFirst({
+            where: { deliveryId: delivery.id, response: 'PENDING' },
+            select: { id: true },
+          });
+          if (newOffer) throw new PartnerCancellationRace();
+        }
+        await tx.deliveryStatusHistory.create({
+          data: {
+            deliveryId: delivery.id,
+            fromStatus: delivery.status,
+            toStatus: 'CANCELLED',
+            changedByUserId: null,
+            note,
+          },
+        });
+        return { offer };
+      })
+      .catch((error: unknown) => {
+        if (error instanceof PartnerCancellationRace) return null;
+        throw error;
       });
-      if (updated.count !== 1) return false;
-      await tx.deliveryStatusHistory.create({
-        data: {
-          deliveryId: delivery.id,
-          fromStatus: delivery.status,
-          toStatus: 'CANCELLED',
-          changedByUserId: null,
-          note,
-        },
-      });
-      return true;
-    });
-    if (!changed) return false;
+    if (!cancellation) return false;
 
-    if (delivery.status === 'SCHEDULED') {
+    if (partnerWhere) {
+      if (delivery.status === 'SCHEDULED') {
+        await this.runPartnerPostCommitEffect(delivery.id, 'remover ativação agendada', () =>
+          this.dispatchService.cancelScheduledActivation(delivery.id),
+        );
+      } else if (cancellation.offer) {
+        const offer = cancellation.offer;
+        await Promise.all([
+          this.runPartnerPostCommitEffect(delivery.id, 'remover timeout da oferta', () =>
+            this.dispatchService.cancelOfferTimeout(offer.id),
+          ),
+          this.runPartnerPostCommitEffect(delivery.id, 'notificar cancelamento da oferta', () =>
+            this.dispatchService.notifyCancelledOffer(offer),
+          ),
+        ]);
+      }
+    } else if (delivery.status === 'SCHEDULED') {
       await this.dispatchService.cancelScheduledActivation(delivery.id);
     } else {
       await this.dispatchService.cancelPendingOfferForDelivery(delivery.id);
@@ -2415,6 +2467,20 @@ export class DeliveriesService {
       status: 'CANCELLED',
     });
     return true;
+  }
+
+  private async runPartnerPostCommitEffect(
+    deliveryId: string,
+    operation: string,
+    run: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await withPartnerDispatchDeadline(run());
+    } catch {
+      this.logger.warn(
+        `Partner API: não foi possível ${operation} após gravar a entrega ${deliveryId}.`,
+      );
+    }
   }
 
   /** Ação única pro lote inteiro — "cheguei na empresa, peguei tudo".

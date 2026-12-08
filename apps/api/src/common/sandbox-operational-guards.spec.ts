@@ -205,6 +205,29 @@ describe('Proteção Operacional do Sandbox (Etapa 3)', () => {
     ).rejects.toThrow(ForbiddenException);
   });
 
+  it('bloqueia correções financeiras de entregas concluídas antes de abrir transação', async () => {
+    const prisma = { $transaction: jest.fn() };
+    const adminDeliveries = new AdminDeliveriesService(
+      prisma as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(
+      adminDeliveries.cancelCompleted(dummyUser, 'delivery-1', { reason: 'Teste Sandbox' }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      adminDeliveries.updateValues(dummyUser, 'delivery-1', {
+        totalValue: 1,
+        driverValue: 1,
+        reason: 'Teste Sandbox',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('2. bloqueia FCM e Web Push mesmo com credenciais presentes no ambiente', async () => {
     process.env['FIREBASE_PROJECT_ID'] = 'sandbox-proj';
     process.env['FIREBASE_CLIENT_EMAIL'] = 'push@sandbox.invalid';

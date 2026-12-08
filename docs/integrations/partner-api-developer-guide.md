@@ -96,6 +96,7 @@ O isolamento e a proteção contra duplicidade operam sobre a chave composta `(c
   - Se a mesma `Idempotency-Key` for reutilizada com outro `externalOrderId` ou outro payload, a API retorna **`409 IDEMPOTENCY_KEY_REUSED`**.
   - Recomenda-se usar formato determinístico por pedido, como `<sistema>-venda-<externalOrderId>` ou um UUID persistido antes da primeira requisição HTTP.
 - **Concorrência:** envios simultâneos idênticos convergem com segurança para a mesma entrega sem duplicar corridas no despacho.
+- **Agendamento:** `scheduledAt` deve estar no futuro na primeira criação. O replay idêntico mantém o mesmo ID depois do horário.
 
 ---
 
@@ -109,7 +110,9 @@ O isolamento e a proteção contra duplicidade operam sobre a chave composta `(c
 | `distanceKm` e `totalValue` na criação | Já retornados calculados na criação. | Retornados como `null` até o registro em campo pelo entregador (`DELIVERED`, `FAILED` ou `COMPLETED`). |
 | Definição do valor final | Calculado na criação com taxa base, distância incluída, km adicional, taxa de volta e adicional ativo. | Calculado pelo GPS quando o entregador entrega ou registra insucesso (`COMPLETED` sem retorno; já em `DELIVERED` se `requiresReturn: true`, ou `FAILED` com taxa de retorno aplicada). |
 
-**Importante sobre `requiresReturn`:** quando `requiresReturn: true`, o campo `totalValue` **já inclui** `returnValue` e eventual adicional (`surchargeValue`). Nunca some `totalValue + returnValue` no ERP.
+Quando `requiresReturn: true`, o campo `totalValue` **já inclui** `returnValue` e eventual adicional (`surchargeValue`). Nunca some `totalValue + returnValue` no ERP.
+
+A tabela efetiva da modalidade deve ter taxa de retorno configurada nos dois modos, inclusive quando `requiresReturn: false`. Se a API responder `422 RETURN_NOT_SUPPORTED`, solicite a configuração comercial ao MotoBoyCity antes de reenviar.
 
 ---
 
@@ -165,7 +168,8 @@ Toda falha segue o envelope único:
 
 Use `error.retryable` + HTTP status para decidir a reação do conector:
 - **`retryable: false` (`400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 INSUFFICIENT_SCOPE`/`COMPANY_NOT_ACTIVE`, `404 DELIVERY_NOT_FOUND`, `409 EXTERNAL_ORDER_CONFLICT`/`IDEMPOTENCY_KEY_REUSED`/`DELIVERY_NOT_CANCELLABLE`/`DELIVERY_ALREADY_COMPLETED`/`OUTSIDE_BUSINESS_HOURS`, `422 UNROUTABLE_ADDRESS`/`RETURN_NOT_SUPPORTED`/`SERVICE_TYPE_UNAVAILABLE`/`PRICING_NOT_CONFIGURED`/`PICKUP_ADDRESS_NOT_CONFIGURED`/`DISPATCH_NOT_CONFIGURED`):** **não** repita automaticamente sem intervenção/correção; exiba a mensagem e registre `error.code` e `requestId`.
-- **`retryable: true` (`429 RATE_LIMIT_EXCEEDED`, `409 SERVICE_CLOSED`, `503 MAPS_UNAVAILABLE`/`SERVICE_UNAVAILABLE`, ou timeout/erro 5xx de rede):** respeite `Retry-After` quando presente (no `429`) ou aplique **backoff exponencial com jitter** reutilizando a **mesma `Idempotency-Key` e o mesmo payload** em `POST /partner/v1/deliveries`.
+- **`retryable: true` (`429 RATE_LIMIT_EXCEEDED`, `409 SERVICE_CLOSED`, `503 MAPS_UNAVAILABLE`/`SERVICE_UNAVAILABLE`):** respeite `Retry-After` quando presente ou use backoff com jitter.
+- **Resposta incerta** (timeout, desconexão ou `5xx`): consulte pelo `externalOrderId` usando `deliveries:read`. Se for preciso repetir a criação, envie o mesmo payload e a mesma `Idempotency-Key`. Para cancelamento, consulte a entrega ou repita o cancelamento do mesmo ID.
 
 ---
 

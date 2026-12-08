@@ -264,6 +264,15 @@ export class PartnerDeliveriesService {
       };
     }
 
+    if (payload.scheduledAt && !(Date.parse(payload.scheduledAt) > Date.now())) {
+      throw new PartnerApiException({
+        status: HttpStatus.BAD_REQUEST,
+        code: 'VALIDATION_ERROR',
+        message: 'Dados inválidos.',
+        details: [{ field: 'scheduledAt', message: 'A data agendada deve estar no futuro.' }],
+      });
+    }
+
     try {
       const created = await this.deliveriesService.createFromPartner({
         companyId: partner.companyId,

@@ -150,7 +150,9 @@ Base path: `/partner/v1`
   - `customerPaymentMethod?`: `'PREPAID' | 'CARD' | 'CASH' | 'PIX'`
   - `requiresReturn` *(boolean, padrão `false`)*
   - `urgent` *(boolean, padrão `false`)*
-  - `scheduledAt?` *(ISO 8601 com offset/UTC no futuro)*
+  - `scheduledAt?` *(ISO 8601 com offset/UTC; deve estar no futuro ao criar uma nova entrega)*
+
+- A tabela de preço efetiva da empresa para a modalidade deve incluir uma taxa de retorno (`returnFee`) nos dois modos. Mesmo com `requiresReturn: false`, uma entrega que falhar após a coleta precisa poder retornar à farmácia. O Modo A continua calculando o preço inicial conforme o `requiresReturn` enviado.
 
 ### 6.3 `GET /partner/v1/deliveries`
 
@@ -225,6 +227,8 @@ Base path: `/partner/v1`
   - Distinção conservadora de `externalOrderNumber` omitido vs explícito igual ao `externalOrderId`
 - **Concorrência e recuperação `P2002`:** se duas ou mais requisições simultâneas passarem pela pré-checagem inicial antes do commit, o PostgreSQL permite exatamente uma inserção vencedora; as perdedoras capturam `P2002` **fora** da transação abortada e executam `resolveExistingLink()` em uma nova consulta:
   - Mesmo conteúdo/identificadores -> replay `200 OK` (`X-Idempotency-Replayed: true`) sem duplicar entrega, despacho, agendamento ou evento realtime.
+  - O replay consulta o vínculo e compara o hash antes de exigir horário futuro. Uma repetição idêntica mantém o mesmo ID mesmo após `scheduledAt`; mudanças no conteúdo continuam em conflito.
+  - Após a gravação de uma entrega Partner, o despacho ou agendamento pode ser recuperado pela varredura se a fila estiver indisponível. Após o cancelamento gravado, jobs remanescentes encontram o estado terminal. Em caso de resposta incerta, consulte pelo `externalOrderId` ou repita o POST original com o mesmo payload e a mesma `Idempotency-Key`.
   - Payload divergente -> `409 EXTERNAL_ORDER_CONFLICT` ou `409 IDEMPOTENCY_KEY_REUSED`.
 - **Entrega cancelada e reutilização de `externalOrderId`:**
   - Não é permitido reutilizar o mesmo `externalOrderId` para criar uma nova entrega após cancelamento: qualquer payload distinto recebe `409 EXTERNAL_ORDER_CONFLICT`, e um replay idêntico devolve a entrega original com `status: 'CANCELLED'` e `X-Idempotency-Replayed: true`.
@@ -281,7 +285,7 @@ Base path: `/partner/v1`
 | `409` | `OUTSIDE_BUSINESS_HOURS` | `false` | Horário atual ou `scheduledAt` fora do expediente configurado na região. |
 | `409` | `CONFLICT` | `false` | Código genérico de conflito de domínio sem mapeamento específico. |
 | `422` | `SERVICE_TYPE_UNAVAILABLE` | `false` | `serviceTypeId` ausente/inativo e credencial sem `defaultServiceTypeId`. |
-| `422` | `RETURN_NOT_SUPPORTED` | `false` | `requiresReturn: true` sem `returnFee` na tabela aplicável. |
+| `422` | `RETURN_NOT_SUPPORTED` | `false` | Falta configurar `returnFee` na tabela efetiva da empresa para a modalidade, inclusive com `requiresReturn: false`. Reenvie após a configuração comercial. |
 | `422` | `PRICING_NOT_CONFIGURED` | `false` | Região inativa, tabela ausente ou comissão/distância inválida. |
 | `422` | `PICKUP_ADDRESS_NOT_CONFIGURED` | `false` | Empresa sem endereço primário de coleta. |
 | `422` | `DISPATCH_NOT_CONFIGURED` | `false` | `dispatchOfferTimeoutSeconds` não configurado no sistema. |
@@ -508,7 +512,7 @@ Nunca aponte os testes E2E para Neon de produção ou bancos compartilhados. Os 
    - `pnpm --filter @motoboycity/api prisma db seed`
 3. **Configurar operação de teste via Admin:**
    - Aprovar a empresa parceira e cadastrar seu endereço primário de coleta (`lat`/`lng` válidos).
-   - Garantir `Region` ativa, `ServiceType` ativo, `PricingTable` configurada (com `returnFee` se o ERP enviar `requiresReturn: true`) e `PlatformSettings` com `driverCommissionPercentage` e `dispatchOfferTimeoutSeconds` preenchidos.
+   - Garantir `Region` ativa, `ServiceType` ativo, `PricingTable` aplicável com a taxa de retorno acordada para cada modalidade liberada e `PlatformSettings` com `driverCommissionPercentage` e `dispatchOfferTimeoutSeconds` preenchidos.
    - Aprovar ao menos um entregador de teste na mesma `Region`, vincular o `ServiceType` (`PUT /admin/drivers/:id/service-types`) e deixá-lo online no aplicativo ou endpoint de presença para validar o fluxo ponta a ponta (inclusive Modo B via GPS).
 4. **Emitir credencial do parceiro:**
    - `POST /admin/companies/:companyId/partner-keys` definindo `partnerSystem` (ex.: `INOVAFARMA`), `scopes` necessários (`["deliveries:create", "deliveries:read", "deliveries:cancel"]`) e opcionalmente `defaultServiceTypeId` e `rateLimitPerMinute`.

@@ -55,9 +55,61 @@ export function assertNotSandboxOperation(
   }
 }
 
+const DATABASE_ENDPOINT_OVERRIDES = new Set([
+  'host',
+  'hostaddr',
+  'port',
+  'dbname',
+  'database',
+  'service',
+  'socket',
+]);
+
+function parseSandboxUrl(value: string | undefined, variable: string, prefix = ''): URL {
+  if (!value?.trim()) throw new Error(`${variable} é obrigatória no Sandbox.`);
+  try {
+    return new URL(prefix + value.trim());
+  } catch {
+    throw new Error(`${variable} está inválida no Sandbox.`);
+  }
+}
+
+function assertSandboxDatabaseTarget(
+  env: NodeJS.ProcessEnv,
+  urlVariable: 'DATABASE_URL' | 'DIRECT_URL',
+  endpointVariable: 'SANDBOX_DATABASE_ENDPOINT' | 'SANDBOX_DIRECT_DATABASE_ENDPOINT',
+  databaseName: string,
+): void {
+  const endpoint = parseSandboxUrl(env[endpointVariable], endpointVariable, 'postgresql://');
+  if (
+    !endpoint.hostname ||
+    endpoint.username ||
+    endpoint.password ||
+    endpoint.pathname ||
+    endpoint.search ||
+    endpoint.hash
+  ) {
+    throw new Error(`${endpointVariable} deve conter apenas host e porta opcional.`);
+  }
+
+  const target = parseSandboxUrl(env[urlVariable], urlVariable);
+  const overridesEndpoint = [...target.searchParams.keys()].some((parameter) =>
+    DATABASE_ENDPOINT_OVERRIDES.has(parameter.toLowerCase()),
+  );
+  if (
+    !['postgres:', 'postgresql:'].includes(target.protocol) ||
+    target.hostname.toLowerCase() !== endpoint.hostname.toLowerCase() ||
+    (target.port || '5432') !== (endpoint.port || '5432') ||
+    target.pathname !== `/${encodeURIComponent(databaseName)}` ||
+    target.hash ||
+    overridesEndpoint
+  ) {
+    throw new Error(`${urlVariable} não corresponde ao destino autorizado do Sandbox.`);
+  }
+}
+
 /**
- * Valida combinações de configuração no boot para garantir que o modo Sandbox
- * nunca seja inicializado com sinalizadores contraditórios ou dependentes de Redis.
+ * Valida a configuração de isolamento e os destinos PostgreSQL do Sandbox.
  */
 export function assertValidRuntimeEnvironment(env: NodeJS.ProcessEnv = process.env): AppEnvironment {
   const environment = resolveAppEnvironment(env);
@@ -75,6 +127,11 @@ export function assertValidRuntimeEnvironment(env: NodeJS.ProcessEnv = process.e
         'Configuração inválida no Sandbox: PARTNER_RATE_LIMIT_FAILURE_MODE=fail-closed é incompatível sem Redis externo (use "fallback" ou omita).',
       );
     }
+
+    const databaseName = env['SANDBOX_DATABASE_NAME']?.trim();
+    if (!databaseName) throw new Error('SANDBOX_DATABASE_NAME é obrigatória no Sandbox.');
+    assertSandboxDatabaseTarget(env, 'DATABASE_URL', 'SANDBOX_DATABASE_ENDPOINT', databaseName);
+    assertSandboxDatabaseTarget(env, 'DIRECT_URL', 'SANDBOX_DIRECT_DATABASE_ENDPOINT', databaseName);
   }
 
   return environment;

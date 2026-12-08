@@ -108,9 +108,12 @@ paths:
 
         **Regras importantes:**
         - **Nunca** envie coordenadas (`lat`/`lng`); qualquer propriedade extra é rejeitada com `400 VALIDATION_ERROR`.
+        - Nos dois modos, a tabela de preço efetiva da empresa para a modalidade deve ter taxa de retorno configurada, inclusive com `requiresReturn: false`. Sem essa configuração a criação retorna `422 RETURN_NOT_SUPPORTED`.
         - Quando `requiresReturn: true`, o campo `totalValue` **já inclui** `returnValue` e eventual taxa adicional (`surchargeValue`).
-        - Repetições idênticas pelo mesmo `externalOrderId` ou `Idempotency-Key` retornam `200 OK` com `X-Idempotency-Replayed: true`.
+        - Repetições idênticas retornam o mesmo ID com `200 OK` e `X-Idempotency-Replayed: true`, inclusive depois de `scheduledAt`. Somente a primeira criação exige horário futuro.
         - Payload divergente para o mesmo `externalOrderId` (inclusive após cancelamento) ou reutilização de `Idempotency-Key` com outro pedido retorna `409`.
+        - O `201 Created` confirma a gravação da entrega. Se a fila falhar após a gravação, o despacho ou agendamento pode ser retomado pela varredura.
+        - Após timeout, perda de resposta ou HTTP `5xx`, consulte o `externalOrderId` ou reenvie o mesmo payload com a mesma `Idempotency-Key`.
         - Exige escopo `deliveries:create`.
       operationId: createPartnerDelivery
       parameters:
@@ -731,6 +734,7 @@ paths:
       description: |
         Cancela uma entrega elegível (`SCHEDULED` ou `AWAITING_DRIVER` fora de lote).
         - Caso já esteja `CANCELLED`, responde `200 OK` de forma idempotente.
+        - O cancelamento gravado continua válido se a limpeza da fila falhar. Após uma resposta incerta, consulte a entrega ou repita o cancelamento do mesmo ID.
         - Caso já tenha sido aceita (`ACCEPTED`, `COLLECTED`, `DELIVERED`, `FAILED`) ou esteja em lote, responde `409 DELIVERY_NOT_CANCELLABLE`.
         - Caso já esteja `COMPLETED`, responde `409 DELIVERY_ALREADY_COMPLETED`.
         - Caso pertença a outro parceiro, empresa, pedido manual ou integração legada, responde `404 DELIVERY_NOT_FOUND`.

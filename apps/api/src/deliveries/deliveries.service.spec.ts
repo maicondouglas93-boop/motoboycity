@@ -172,6 +172,9 @@ describe('DeliveriesService', () => {
     dispatchDelivery: jest.Mock;
     scheduleActivation: jest.Mock;
     cancelPendingOfferForDelivery: jest.Mock;
+    expirePendingOfferForDelivery: jest.Mock;
+    cancelOfferTimeout: jest.Mock;
+    notifyCancelledOffer: jest.Mock;
     cancelScheduledActivation: jest.Mock;
     releaseScheduledNow: jest.Mock;
   };
@@ -185,6 +188,7 @@ describe('DeliveriesService', () => {
   };
   let tx: {
     delivery: { create: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
+    deliveryOffer: { findFirst: jest.Mock };
     deliveryAddress: {
       createMany: jest.Mock;
       create: jest.Mock;
@@ -202,6 +206,7 @@ describe('DeliveriesService', () => {
         update: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
+      deliveryOffer: { findFirst: jest.fn().mockResolvedValue(null) },
       deliveryAddress: {
         createMany: jest.fn(),
         create: jest.fn(),
@@ -258,6 +263,9 @@ describe('DeliveriesService', () => {
       dispatchDelivery: jest.fn().mockResolvedValue(undefined),
       scheduleActivation: jest.fn().mockResolvedValue(undefined),
       cancelPendingOfferForDelivery: jest.fn().mockResolvedValue(undefined),
+      expirePendingOfferForDelivery: jest.fn().mockResolvedValue(null),
+      cancelOfferTimeout: jest.fn().mockResolvedValue(undefined),
+      notifyCancelledOffer: jest.fn().mockResolvedValue(undefined),
       cancelScheduledActivation: jest.fn().mockResolvedValue(undefined),
       releaseScheduledNow: jest.fn().mockResolvedValue(true),
     };
@@ -4746,7 +4754,7 @@ describe('DeliveriesService', () => {
             note: 'Cancelado pela Inovafarma',
           }),
         ).resolves.toBe('CANCELLED');
-        expect(dispatchService.cancelPendingOfferForDelivery).toHaveBeenCalledWith('delivery-1');
+        expect(dispatchService.expirePendingOfferForDelivery).toHaveBeenCalledWith('delivery-1', tx);
       });
 
       it('retorna ALREADY_CANCELLED e ALREADY_COMPLETED sem alterar o banco', async () => {
@@ -4872,7 +4880,7 @@ describe('DeliveriesService', () => {
             note: 'corrida agendada',
           }),
         ).resolves.toBe('CANCELLED');
-        expect(dispatchService.cancelPendingOfferForDelivery).toHaveBeenCalledWith('delivery-1');
+        expect(dispatchService.expirePendingOfferForDelivery).toHaveBeenCalledWith('delivery-1', tx);
 
         // Caso 2: motoboy aceita entre leitura e escrita -> devolve NOT_CANCELLABLE sem histórico.
         tx.deliveryStatusHistory.create.mockClear();

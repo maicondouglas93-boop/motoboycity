@@ -38,6 +38,24 @@ export const PICKUP_EXPIRE_JOB = 'pickup-expire';
 export const PUNISHMENT_EXPIRE_JOB = 'punishment-expire';
 export const SWEEP_DISPATCH_JOB = 'sweep-dispatch';
 
+const PARTNER_DISPATCH_WAIT_MS = 2_000;
+
+export async function withPartnerDispatchDeadline<T>(operation: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('Partner dispatch deadline'));
+        }, PARTNER_DISPATCH_WAIT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 type PendingOfferCreationResult = { offers: DeliveryOffer[] } | { retryNextDriver: boolean };
 
 class PickupExpiryRaceError extends Error {}
@@ -322,6 +340,7 @@ export class DispatchService {
         company: { select: { regionId: true, tradeName: true, status: true } },
         serviceType: { select: { name: true } },
         addresses: true,
+        partnerDeliveryLink: { select: { deliveryId: true } },
       },
     });
     if (
@@ -414,17 +433,19 @@ export class DispatchService {
       excludedDriverIds.add(candidateDriverId);
     }
 
+    const fromPartner = Boolean(delivery.partnerDeliveryLink);
     const scheduledTimeouts = await Promise.allSettled(
-      offers.map((offer) =>
-        this.dispatchQueue.add(
+      offers.map((offer) => {
+        const job = this.dispatchQueue.add(
           OFFER_EXPIRE_JOB,
           { offerId: offer.id },
           {
             delay: Math.max(0, offer.offeredAt.getTime() + timeoutSeconds * 1000 - Date.now()),
             jobId: expireJobId(offer.id),
           },
-        ),
-      ),
+        );
+        return fromPartner ? withPartnerDispatchDeadline(job) : job;
+      }),
     );
     const schedulingFailure = scheduledTimeouts.find(
       (result): result is PromiseRejectedResult => result.status === 'rejected',
@@ -436,10 +457,17 @@ export class DispatchService {
       // existirem. Sem esta compensacao, uma indisponibilidade do Redis deixa
       // o pedido preso para sempre: novas tentativas encontram a oferta
       // pendente e retornam, mas nenhum timeout existe para libera-la.
-      await this.prisma.deliveryOffer.updateMany({
-        where: { id: { in: offerIds }, response: 'PENDING' },
-        data: { response: 'EXPIRED', respondedAt: new Date() },
-      });
+      const provisionalOffers = { id: { in: offerIds }, response: 'PENDING' as const };
+      if (fromPartner) {
+        // Uma oferta ainda não publicada não deve excluir esse motoboy na varredura.
+        // O filtro preserva uma resposta que tenha sido registrada no intervalo.
+        await this.prisma.deliveryOffer.deleteMany({ where: provisionalOffers });
+      } else {
+        await this.prisma.deliveryOffer.updateMany({
+          where: provisionalOffers,
+          data: { response: 'EXPIRED', respondedAt: new Date() },
+        });
+      }
 
       // Em lote, alguns jobs podem ter sido criados antes de outro falhar.
       // Remove os que chegaram ao Redis; uma remocao que falhar e inofensiva,
@@ -460,6 +488,18 @@ export class DispatchService {
       this.logger.warn(
         `Nao foi possivel mover o motoboy ${nextDriverId} para o fim da fila: ${String(error)}`,
       );
+    }
+
+    if (fromPartner) {
+      const pending = await this.prisma.deliveryOffer.findFirst({
+        where: {
+          id: offers[0]!.id,
+          response: 'PENDING',
+          delivery: { status: 'AWAITING_DRIVER' },
+        },
+        select: { id: true },
+      });
+      if (!pending) return;
     }
 
     this.realtimeGateway.emitToDriver(
@@ -1133,25 +1173,34 @@ export class DispatchService {
    * mas semanticamente é o mesmo "essa oferta não vale mais"), cancela o
    * timeout agendado e avisa o motoboy. */
   async cancelPendingOfferForDelivery(deliveryId: string): Promise<void> {
-    if (isSandboxEnvironment()) return;
-    const pendingOffer = await this.prisma.deliveryOffer.findFirst({
+    const pendingOffer = await this.expirePendingOfferForDelivery(deliveryId, this.prisma);
+    if (!pendingOffer) return;
+    await this.cancelOfferTimeout(pendingOffer.id);
+    await this.notifyCancelledOffer(pendingOffer);
+  }
+
+  async expirePendingOfferForDelivery(
+    deliveryId: string,
+    tx: Pick<Prisma.TransactionClient, 'deliveryOffer'>,
+  ): Promise<{ id: string; driverId: string } | null> {
+    if (isSandboxEnvironment()) return null;
+    const pendingOffer = await tx.deliveryOffer.findFirst({
       where: { deliveryId, response: 'PENDING' },
+      select: { id: true, driverId: true },
     });
-    if (!pendingOffer) {
-      return;
-    }
+    if (!pendingOffer) return null;
 
     // Condicional pelo mesmo motivo de `handleOfferExpired`: entre a leitura e
     // esta linha a oferta pode ter sido respondida, e sobrescrever a resposta
     // apagaria o aceite do motoboy do historico.
-    const cancelada = await this.prisma.deliveryOffer.updateMany({
+    const cancelada = await tx.deliveryOffer.updateMany({
       where: { id: pendingOffer.id, response: 'PENDING' },
       data: { response: 'EXPIRED', respondedAt: new Date() },
     });
-    if (cancelada.count === 0) {
-      return;
-    }
-    await this.cancelOfferTimeout(pendingOffer.id);
+    return cancelada.count === 1 ? pendingOffer : null;
+  }
+
+  async notifyCancelledOffer(pendingOffer: { id: string; driverId: string }): Promise<void> {
     this.realtimeGateway.emitToDriver(pendingOffer.driverId, 'delivery:offer-cancelled', {
       offerId: pendingOffer.id,
     });
