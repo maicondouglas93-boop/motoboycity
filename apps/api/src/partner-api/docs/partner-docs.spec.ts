@@ -93,7 +93,8 @@ describe('PartnerDocsController e segurança Swagger UI / OpenAPI', () => {
 
     app = moduleRef.createNestApplication<NestExpressApplication>();
     configureApiHttp(app);
-    await app.init();
+    // O Supertest não encerra um servidor que já está escutando.
+    await app.listen(0, '127.0.0.1');
   });
 
   beforeEach(() => {
@@ -440,7 +441,7 @@ describe('PartnerDocsController e segurança Swagger UI / OpenAPI', () => {
 
       throttledApp = moduleRef.createNestApplication<NestExpressApplication>();
       configureApiHttp(throttledApp);
-      await throttledApp.init();
+      await throttledApp.listen(0, '127.0.0.1');
     });
 
     afterEach(async () => {
