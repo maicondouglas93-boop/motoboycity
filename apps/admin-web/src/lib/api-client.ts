@@ -1,5 +1,6 @@
 import {
   createAdminCompaniesApi,
+  createAdminPartnerKeysApi,
   createAdminDriversApi,
   createAdminFinancialApi,
   createAdminInvoicesApi,
@@ -25,6 +26,7 @@ export const baseUrl = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3
 
 export const authApi = createAuthApi({ baseUrl });
 export const adminCompaniesApi = createAdminCompaniesApi({ baseUrl });
+export const adminPartnerKeysApi = createAdminPartnerKeysApi({ baseUrl });
 export const adminDriversApi = createAdminDriversApi({ baseUrl });
 export const adminFinancialApi = createAdminFinancialApi({ baseUrl });
 export const adminInvoicesApi = createAdminInvoicesApi({ baseUrl });

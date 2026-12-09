@@ -2,6 +2,7 @@ export * from './api-error';
 export * from './http';
 export * from './auth';
 export * from './admin-companies';
+export * from './admin-partner-keys';
 export * from './admin-drivers';
 export * from './admin-service-types';
 export * from './admin-pricing-tables';
