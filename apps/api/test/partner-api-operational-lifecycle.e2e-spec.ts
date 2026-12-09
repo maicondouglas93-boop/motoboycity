@@ -205,13 +205,14 @@ describe('Partner API Operational Lifecycle & Financial Integration (e2e)', () =
     }
   }
 
-  async function completePartnerDelivery(params: {
+  type PartnerDeliveryFixture = {
     apiKey: string;
     externalOrderId: string;
     driverToken: string;
     requiresReturn?: boolean;
-    cashToReturn?: number;
-  }): Promise<{ deliveryId: string; offerId: string; createdBody: Record<string, unknown> }> {
+  };
+
+  async function collectPartnerDelivery(params: PartnerDeliveryFixture) {
     const created = await request(app.getHttpServer())
       .post('/partner/v1/deliveries')
       .set('Authorization', `Bearer ${params.apiKey}`)
@@ -239,6 +240,17 @@ describe('Partner API Operational Lifecycle & Financial Integration (e2e)', () =
       .set('Authorization', `Bearer ${params.driverToken}`)
       .expect(200);
 
+    return {
+      deliveryId,
+      offerId: offer.id,
+      createdBody: created.body as Record<string, unknown>,
+    };
+  }
+
+  async function completePartnerDelivery(params: PartnerDeliveryFixture & { cashToReturn?: number }) {
+    const collected = await collectPartnerDelivery(params);
+    const { deliveryId } = collected;
+
     await request(app.getHttpServer())
       .patch(`/deliveries/${deliveryId}/deliver`)
       .set('Authorization', `Bearer ${params.driverToken}`)
@@ -253,11 +265,7 @@ describe('Partner API Operational Lifecycle & Financial Integration (e2e)', () =
         .expect(200);
     }
 
-    return {
-      deliveryId,
-      offerId: offer.id,
-      createdBody: created.body as Record<string, unknown>,
-    };
+    return collected;
   }
 
   beforeAll(async () => {
@@ -739,21 +747,35 @@ describe('Partner API Operational Lifecycle & Financial Integration (e2e)', () =
   });
 
   describe('Cenário B — Repasse financeiro ao motoboy', () => {
-    it('gera exatamente um WalletTransaction CREDIT_REPASSE PENDING, incrementa saldo bloqueado e evita crédito duplicado', async () => {
+    it('gera um único repasse e incremento no saldo bloqueado em duas primeiras conclusões concorrentes e no replay', async () => {
       await setDriverAvailability(driver1Token, 'AVAILABLE');
 
       const walletBefore = await prisma.wallet.findUnique({ where: { driverId: driver1Id } });
       const blockedBefore = walletBefore ? Number(walletBefore.cachedBlockedBalance) : 0;
 
-      const { deliveryId } = await completePartnerDelivery({
+      const { deliveryId } = await collectPartnerDelivery({
         apiKey: companyAKey,
         externalOrderId: `OPS-B1-${uniqueSuffix}`,
         driverToken: driver1Token,
       });
-
-      const txs = await prisma.walletTransaction.findMany({
-        where: { relatedDeliveryId: deliveryId },
+      const where = { relatedDeliveryId: deliveryId };
+      expect(await prisma.delivery.findUniqueOrThrow({ where: { id: deliveryId } })).toMatchObject({
+        status: 'COLLECTED',
       });
+      expect(await prisma.walletTransaction.count({ where })).toBe(0);
+
+      const deliver = () =>
+        request(app.getHttpServer())
+          .patch(`/deliveries/${deliveryId}/deliver`)
+          .set('Authorization', `Bearer ${driver1Token}`)
+          .send({});
+      const firstCompletions = await Promise.all([deliver(), deliver()]);
+      for (const response of firstCompletions) {
+        expect(response.status).toBe(200);
+        expect(response.body).toMatchObject({ id: deliveryId, status: 'COMPLETED' });
+      }
+
+      const txs = await prisma.walletTransaction.findMany({ where });
       expect(txs).toHaveLength(1);
       expect(txs[0]).toMatchObject({
         type: 'CREDIT_REPASSE',
@@ -778,16 +800,7 @@ describe('Partner API Operational Lifecycle & Financial Integration (e2e)', () =
       ).toBe(true);
 
       // Repetição concorrente do endpoint de entrega não duplica repasse.
-      const replays = await Promise.all([
-        request(app.getHttpServer())
-          .patch(`/deliveries/${deliveryId}/deliver`)
-          .set('Authorization', `Bearer ${driver1Token}`)
-          .send({}),
-        request(app.getHttpServer())
-          .patch(`/deliveries/${deliveryId}/deliver`)
-          .set('Authorization', `Bearer ${driver1Token}`)
-          .send({}),
-      ]);
+      const replays = await Promise.all([deliver(), deliver()]);
       expect(replays.map((res) => res.status)).toEqual([200, 200]);
 
       // Chamada direta ao ledger com a mesma idempotencyKey é barrada por P2002.
@@ -806,9 +819,7 @@ describe('Partner API Operational Lifecycle & Financial Integration (e2e)', () =
       expect(ledgerConflict).toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
       expect((ledgerConflict as Prisma.PrismaClientKnownRequestError).code).toBe('P2002');
 
-      const txsAfterReplay = await prisma.walletTransaction.findMany({
-        where: { relatedDeliveryId: deliveryId },
-      });
+      const txsAfterReplay = await prisma.walletTransaction.findMany({ where });
       expect(txsAfterReplay).toHaveLength(1);
       const walletFinal = await prisma.wallet.findUniqueOrThrow({ where: { driverId: driver1Id } });
       expect(Number(walletFinal.cachedBlockedBalance)).toBe(blockedBefore + 10);

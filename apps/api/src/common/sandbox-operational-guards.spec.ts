@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, HttpStatus } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { User } from '@prisma/client';
 import type { Job } from 'bullmq';
@@ -483,6 +483,7 @@ describe('Proteção Operacional do Sandbox (Etapa 3)', () => {
     process.env['AIQFOME_CLIENT_ID'] = 'sandbox-aiq-id';
     process.env['AIQFOME_CLIENT_SECRET'] = 'sandbox-aiq-secret';
     process.env['AIQFOME_REDIRECT_URI'] = 'https://sandbox.example.invalid/callback';
+    process.env['AIQFOME_TOKEN_ENCRYPTION_KEY'] = Buffer.alloc(32, 7).toString('base64');
 
     const tx = {
       delivery: { findUnique: jest.fn() },
@@ -494,10 +495,14 @@ describe('Proteção Operacional do Sandbox (Etapa 3)', () => {
     expect(tx.integrationOutboundEvent.upsert).not.toHaveBeenCalled();
 
     const aiqfomeClient = new AiqfomeClient(new ConfigService(process.env));
-    await expect(aiqfomeClient.exchangeCode('auth-code')).rejects.toThrow(ForbiddenException);
+    const sandboxDenial = {
+      status: HttpStatus.FORBIDDEN,
+      message: expect.stringContaining('bloqueada no ambiente Sandbox'),
+    };
+    await expect(aiqfomeClient.exchangeCode('auth-code')).rejects.toMatchObject(sandboxDenial);
     await expect(
       aiqfomeClient.markLogisticStatus('ext-1', 'pickup-ongoing', 'access-token'),
-    ).rejects.toThrow(ForbiddenException);
+    ).rejects.toMatchObject(sandboxDenial);
     expect(fetchSpy).not.toHaveBeenCalled();
 
     const prisma = {
