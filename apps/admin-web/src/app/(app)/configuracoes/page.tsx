@@ -7,7 +7,6 @@ import {
   CalendarClock,
   CloudRain,
   Gavel,
-  KeyRound,
   MapPinned,
   SlidersHorizontal,
   Tag,
@@ -245,15 +244,6 @@ export default function SettingsPage() {
                   estado: 'definido',
                   texto: `${contar(operacao.driverPunishmentOfferCount, 'recusa', 'recusas')} · ${operacao.driverPunishmentMinutes} min fora`,
                 },
-    },
-    {
-      href: '/configuracoes/integracoes-api',
-      title: 'Integrações API (Partner API)',
-      description:
-        'Emita, consulte, rotacione e revogue chaves de acesso de sistemas parceiros por empresa.',
-      icon: KeyRound,
-      tom: 'despacho',
-      situacao: { estado: 'definido', texto: 'Credenciais por empresa' },
     },
   ];
 
