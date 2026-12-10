@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import {
   createServiceTypeSchema,
   listServiceTypesQuerySchema,
@@ -13,6 +23,7 @@ import { CurrentUser } from '../../auth/current-user.decorator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { AdminServiceTypesService, type ServiceTypeItem } from './admin-service-types.service';
+import { ProxyDiagnosticsInterceptor } from './proxy-diagnostics.interceptor';
 
 @Controller('admin/service-types')
 @UseGuards(JwtAuthGuard, AdminOnlyGuard)
@@ -20,6 +31,7 @@ export class AdminServiceTypesController {
   constructor(private readonly adminServiceTypesService: AdminServiceTypesService) {}
 
   @Get()
+  @UseInterceptors(ProxyDiagnosticsInterceptor)
   list(
     @Query(new ZodValidationPipe(listServiceTypesQuerySchema)) query: ListServiceTypesQuery,
   ): Promise<ServiceTypeItem[]> {
