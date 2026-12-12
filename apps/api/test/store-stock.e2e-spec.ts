@@ -242,13 +242,13 @@ describe('Estoque do produto (e2e)', () => {
 
     // A página recebe só se esgotou e, com poucas unidades, quantas restam — nunca o número.
     expect(await daPagina(semControle.id)).toMatchObject({ esgotado: false, restam: null });
-    expect(await daPagina(comEstoque.id)).toMatchObject({ esgotado: false, restam: null });
+    const produtoPublico = await daPagina(comEstoque.id);
+    expect(produtoPublico).toMatchObject({ esgotado: false, restam: null });
+    expect(produtoPublico).not.toHaveProperty('stock');
+    expect(Object.values(produtoPublico)).not.toContain(comEstoque.stock);
     expect(await daPagina(poucas.id)).toMatchObject({ esgotado: false, restam: 3 });
     // O esgotado continua na página: dá para ver, não dá para pedir.
     expect(await daPagina(zerado.id)).toMatchObject({ esgotado: true, restam: null });
-    const bruto = JSON.stringify(await daPagina(comEstoque.id));
-    expect(bruto).not.toContain('"stock"');
-    expect(bruto).not.toContain('50');
 
     // Editar sem falar de estoque não mexe nele; com número troca; com null tira o controle.
     const raiz = `/company/store/products/${poucas.id}`;
