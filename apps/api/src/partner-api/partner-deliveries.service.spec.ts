@@ -6,11 +6,13 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PartnerApiException } from './partner-api.exception';
 import { canonicalJsonStringify, computePartnerCreateRequestHash } from './partner-api-request-hash';
 import { createPartnerDeliverySchema } from '@motoboycity/validation';
 import type { AuthenticatedPartnerContext } from './partner-api.types';
 import { PartnerDeliveriesService } from './partner-deliveries.service';
+import { PartnerQuoteTokenService } from './partner-quote-token.service';
 import type { CompanyDeliveryDetail, DeliveriesService } from '../deliveries/deliveries.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
@@ -161,6 +163,7 @@ describe('PartnerApiRequestHash e PartnerDeliveriesService', () => {
     service = new PartnerDeliveriesService(
       prisma as unknown as PrismaService,
       deliveriesService as unknown as DeliveriesService,
+      new PartnerQuoteTokenService(new ConfigService({ JWT_SECRET: 'quote-unit-test-secret' })),
     );
   });
 

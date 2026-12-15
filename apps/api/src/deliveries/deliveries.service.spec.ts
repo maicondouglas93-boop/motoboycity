@@ -4379,6 +4379,10 @@ describe('DeliveriesService', () => {
           requiresReturn: true,
         });
         expect(googleMapsService.getDistance).toHaveBeenCalledTimes(1);
+        expect(googleMapsService.getDistance).toHaveBeenCalledWith({
+          origin: { address: expect.any(String) },
+          destination: { lat: -20.155, lng: -41.621 },
+        });
         expect(pricingService.quote).toHaveBeenCalledWith({
           companyId: 'company-1',
           regionId: 'region-1',
@@ -4388,6 +4392,9 @@ describe('DeliveriesService', () => {
         });
         expect(dispatchService.assertConfigured).toHaveBeenCalledTimes(1);
         expect(googleMapsService.geocode).toHaveBeenCalledTimes(1);
+        expect(googleMapsService.geocode).toHaveBeenCalledWith(expect.any(String), {
+          rejectPartialMatch: true,
+        });
 
         const createdData = tx.delivery.create.mock.calls[0]?.[0]?.data as Record<string, unknown>;
         expect(createdData['id']).toBeUndefined();
@@ -4429,6 +4436,25 @@ describe('DeliveriesService', () => {
           displayNumber: 901,
           failureReason: null,
         });
+      });
+
+      it('exige destino confirmado no Modo A antes de calcular valores ou gravar a entrega', async () => {
+        prisma.company.findUnique.mockResolvedValue({
+          id: 'company-1',
+          status: 'ACTIVE',
+          regionId: 'region-1',
+        });
+        prisma.companyAddress.findFirst.mockResolvedValue(pickupAddress);
+        googleMapsService.geocode.mockResolvedValue(null);
+
+        await expect(service.createFromPartner(basePartnerInput)).rejects.toMatchObject({
+          response: expect.objectContaining({ code: 'UNROUTABLE_ADDRESS' }),
+        });
+
+        expect(googleMapsService.getDistance).not.toHaveBeenCalled();
+        expect(pricingService.quote).not.toHaveBeenCalled();
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+        expect(dispatchService.dispatchDelivery).not.toHaveBeenCalled();
       });
 
       it('cria entrega no Modo B (destino desconhecido) com e sem referenceAddress, sem chamar Maps nem pricingService.quote', async () => {

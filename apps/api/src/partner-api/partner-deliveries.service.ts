@@ -16,6 +16,7 @@ import type {
   PartnerDeliveryFailureReason,
   PartnerDeliveryListItem,
   PartnerDeliveryListResponse,
+  PartnerDeliveryQuote,
   PartnerDeliveryResponse,
   PartnerPricingStatus,
 } from '@motoboycity/types';
@@ -24,6 +25,7 @@ import {
   type CancelPartnerDeliveryPayload,
   type CreatePartnerDeliveryPayload,
   type ListPartnerDeliveriesQuery,
+  type QuotePartnerDeliveryPayload,
 } from '@motoboycity/validation';
 import type { DeliveryStatus } from '@prisma/client';
 import { endOfDayInSaoPaulo, startOfDayInSaoPaulo } from '../common/sao-paulo-time';
@@ -34,8 +36,9 @@ import {
 } from '../deliveries/deliveries.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { PartnerApiException } from './partner-api.exception';
-import { computePartnerCreateRequestHash } from './partner-api-request-hash';
+import { canonicalJsonStringify, computePartnerCreateRequestHash } from './partner-api-request-hash';
 import type { AuthenticatedPartnerContext } from './partner-api.types';
+import { PartnerQuoteTokenService } from './partner-quote-token.service';
 
 interface PartnerLinkLookupRow {
   deliveryId: string;
@@ -216,7 +219,43 @@ export class PartnerDeliveriesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly deliveriesService: DeliveriesService,
+    private readonly quoteTokens: PartnerQuoteTokenService,
   ) {}
+
+  async quote(
+    partner: AuthenticatedPartnerContext,
+    payload: QuotePartnerDeliveryPayload,
+  ): Promise<PartnerDeliveryQuote> {
+    const serviceTypeId = this.resolveServiceType(partner, payload.serviceTypeId);
+    this.assertFutureSchedule(payload.scheduledAt);
+
+    try {
+      const price = await this.deliveriesService.quoteFromPartner({
+        companyId: partner.companyId,
+        serviceTypeId,
+        dropoffAddress: payload.dropoffAddress,
+        requiresReturn: payload.requiresReturn,
+        scheduledAt: payload.scheduledAt,
+      });
+      const token = this.quoteTokens.issue(
+        price,
+        this.quoteContext(partner, payload, serviceTypeId),
+      );
+      return {
+        ...token,
+        externalOrderId: payload.externalOrderId,
+        serviceTypeId,
+        currency: 'BRL',
+        distanceKm: price.distanceKm,
+        totalValue: price.totalValue,
+        returnValue: price.returnValue,
+        surchargeLabel: price.surchargeLabel,
+        surchargeValue: price.surchargeValue,
+      };
+    } catch (error) {
+      throw this.translateDomainError(error, partner);
+    }
+  }
 
   async create(
     partner: AuthenticatedPartnerContext,
@@ -224,19 +263,12 @@ export class PartnerDeliveriesService {
     rawIdempotencyKey?: string | string[],
   ): Promise<PartnerCreateDeliveryResult> {
     const idempotencyKey = this.parseIdempotencyKeyHeader(rawIdempotencyKey);
-    const serviceTypeId = payload.serviceTypeId ?? partner.defaultServiceTypeId;
-    if (!serviceTypeId) {
-      throw new PartnerApiException({
-        status: HttpStatus.UNPROCESSABLE_ENTITY,
-        code: 'SERVICE_TYPE_UNAVAILABLE',
-        message:
-          'Informe serviceTypeId na requisição ou configure defaultServiceTypeId na credencial.',
-      });
-    }
+    const serviceTypeId = this.resolveServiceType(partner, payload.serviceTypeId);
 
     const requestHash = computePartnerCreateRequestHash({
       externalOrderId: payload.externalOrderId,
       serviceTypeId,
+      quoteToken: payload.quoteToken,
       destinationKnownAtCreation: payload.destinationKnownAtCreation,
       dropoffAddress: payload.dropoffAddress,
       referenceAddress: payload.referenceAddress,
@@ -264,16 +296,15 @@ export class PartnerDeliveriesService {
       };
     }
 
-    if (payload.scheduledAt && !(Date.parse(payload.scheduledAt) > Date.now())) {
-      throw new PartnerApiException({
-        status: HttpStatus.BAD_REQUEST,
-        code: 'VALIDATION_ERROR',
-        message: 'Dados inválidos.',
-        details: [{ field: 'scheduledAt', message: 'A data agendada deve estar no futuro.' }],
-      });
-    }
+    this.assertFutureSchedule(payload.scheduledAt);
 
     try {
+      const quote = payload.quoteToken
+        ? this.quoteTokens.read(
+            payload.quoteToken,
+            this.quoteContext(partner, payload, serviceTypeId),
+          )
+        : undefined;
       const created = await this.deliveriesService.createFromPartner({
         companyId: partner.companyId,
         partnerApiKeyId: partner.apiKeyId,
@@ -294,6 +325,7 @@ export class PartnerDeliveriesService {
         requiresReturn: payload.requiresReturn,
         urgent: payload.urgent,
         scheduledAt: payload.scheduledAt,
+        ...(quote && { quote }),
       });
 
       return {
@@ -326,6 +358,54 @@ export class PartnerDeliveriesService {
       }
 
       throw this.translateDomainError(error, partner);
+    }
+  }
+
+  private quoteContext(
+    partner: AuthenticatedPartnerContext,
+    payload: Pick<
+      CreatePartnerDeliveryPayload,
+      'externalOrderId' | 'dropoffAddress' | 'requiresReturn' | 'scheduledAt'
+    >,
+    serviceTypeId: string,
+  ): string {
+    return canonicalJsonStringify([
+      partner.companyId,
+      partner.partnerSystem,
+      partner.companyRegionId,
+      computePartnerCreateRequestHash({
+        externalOrderId: payload.externalOrderId,
+        dropoffAddress: payload.dropoffAddress,
+        requiresReturn: payload.requiresReturn,
+        scheduledAt: payload.scheduledAt,
+        serviceTypeId,
+        destinationKnownAtCreation: true,
+        urgent: false,
+      }),
+    ]);
+  }
+
+  private resolveServiceType(partner: AuthenticatedPartnerContext, requested?: string): string {
+    const serviceTypeId = requested ?? partner.defaultServiceTypeId;
+    if (!serviceTypeId) {
+      throw new PartnerApiException({
+        status: HttpStatus.UNPROCESSABLE_ENTITY,
+        code: 'SERVICE_TYPE_UNAVAILABLE',
+        message:
+          'Informe serviceTypeId na requisição ou configure defaultServiceTypeId na credencial.',
+      });
+    }
+    return serviceTypeId;
+  }
+
+  private assertFutureSchedule(scheduledAt?: string): void {
+    if (scheduledAt && !(Date.parse(scheduledAt) > Date.now())) {
+      throw new PartnerApiException({
+        status: HttpStatus.BAD_REQUEST,
+        code: 'VALIDATION_ERROR',
+        message: 'Dados inválidos.',
+        details: [{ field: 'scheduledAt', message: 'A data agendada deve estar no futuro.' }],
+      });
     }
   }
 
@@ -506,7 +586,8 @@ export class PartnerDeliveriesService {
         throw new PartnerApiException({
           status: HttpStatus.CONFLICT,
           code: 'DELIVERY_NOT_CANCELLABLE',
-          message: 'A entrega já saiu para atendimento ou pertence a um lote e não pode ser cancelada pela Partner API.',
+          message:
+            'A entrega já saiu para atendimento ou pertence a um lote e não pode ser cancelada pela Partner API.',
         });
       case 'NOT_FOUND':
       default:
@@ -596,7 +677,10 @@ export class PartnerDeliveriesService {
     }
 
     if (byIdempotency) {
-      if (byIdempotency.externalOrderId !== externalOrderId || byIdempotency.requestHash !== requestHash) {
+      if (
+        byIdempotency.externalOrderId !== externalOrderId ||
+        byIdempotency.requestHash !== requestHash
+      ) {
         throw new PartnerApiException({
           status: HttpStatus.CONFLICT,
           code: 'IDEMPOTENCY_KEY_REUSED',

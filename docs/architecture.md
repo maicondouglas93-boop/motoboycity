@@ -911,6 +911,10 @@ motor financeiro paralelo nem interferência no fluxo legado do Aiqfome.
   por recuperação de `P2002` fora da transação abortada.
 - **Modos:** A (endereço textual geocodificado pelo backend; coordenadas do parceiro
   são recusadas) e B (`PENDING_DELIVERY`, preço pelo GPS do motoboy na conclusão).
+- **Cotação do Modo A:** `POST /partner/v1/quotes` usa a mesma localização e precificação
+  da criação. Um token criptografado mantém o preço, a distância e os valores internos
+  por 15 minutos. A confirmação valida o vínculo com o pedido e grava a entrega pela
+  transação e idempotência já existentes.
 - A criação Partner exige tarifa de retorno na tabela efetiva da modalidade para
   suportar devolução após insucesso na entrega. A cobrança continua seguindo a
   transição operacional existente.

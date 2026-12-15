@@ -18,6 +18,7 @@ import {
   GoogleMapsNoRouteError,
   GoogleMapsService,
   GoogleMapsTimeoutError,
+  type Coordinate,
 } from './../src/maps/google-maps.service';
 import { PARTNER_API_REDIS } from './../src/partner-api/partner-api.constants';
 import { PrismaService } from './../src/prisma/prisma.service';
@@ -47,7 +48,7 @@ const defaultDistance = { distanceKm: 5, durationMinutes: 15 };
 
 const mapsStub = {
   getDistance: jest.fn(async () => defaultDistance),
-  geocode: jest.fn(async () => defaultDropoffCoord),
+  geocode: jest.fn(async (): Promise<Coordinate | null> => defaultDropoffCoord),
   localizar: jest.fn(async () => null),
   reverseGeocode: jest.fn(async () => null),
 };
@@ -1776,9 +1777,11 @@ describe('Partner API Deliveries, Concurrency, Isolation & Failure Modes (e2e)',
 
       expect(mapsStub.getDistance).toHaveBeenCalledWith({
         origin: { address: expect.stringContaining('Av. Presidente Vargas') },
-        destination: { address: expect.stringContaining('Rua Parceiro 61') },
+        destination: defaultDropoffCoord,
       });
-      expect(mapsStub.geocode).toHaveBeenCalledWith(expect.stringContaining('Rua Parceiro 61'));
+      expect(mapsStub.geocode).toHaveBeenCalledWith(expect.stringContaining('Rua Parceiro 61'), {
+        rejectPartialMatch: true,
+      });
       expect(created.body.pricingStatus).toBe('CALCULATED');
       expect(created.body.totalValue).toBe(12.5);
 
@@ -1963,7 +1966,7 @@ describe('Partner API Deliveries, Concurrency, Isolation & Failure Modes (e2e)',
   });
 
   describe('8. Falhas controladas de Google Maps e Redis', () => {
-    it('Google Maps: retorna 422 para rota inválida, 503 para indisponibilidade/timeout sem criar entrega e degrada com segurança na falha de geocodificação', async () => {
+    it('Google Maps: retorna 422 para rota inválida e 503 para indisponibilidade ou timeout', async () => {
       // 1. Endereço não roteável -> 422 UNROUTABLE_ADDRESS
       const extNoRoute = `MAPS-NOROUTE-${uniqueSuffix}`;
       mapsStub.getDistance.mockRejectedValueOnce(new GoogleMapsNoRouteError());
@@ -2022,8 +2025,47 @@ describe('Partner API Deliveries, Concurrency, Isolation & Failure Modes (e2e)',
           where: { companyId: companyAId, externalOrderNumber: { in: [extNoRoute, extApiErr, extTimeout] } },
         }),
       ).toHaveLength(0);
+    });
 
-      // 4. Falha apenas na geocodificação (rota OK) -> entrega é criada com lat/lng nulos e preço consistente
+    it('Modo A: rejeita endereço não confirmado e aceita o pedido após correção', async () => {
+      const externalOrderId = `MAPS-UNCONFIRMED-${uniqueSuffix}`;
+      const idempotencyKey = `idem-${externalOrderId}`;
+      mapsStub.geocode.mockResolvedValueOnce(null);
+
+      const rejected = await request(app.getHttpServer())
+        .post('/partner/v1/deliveries')
+        .set('Authorization', `Bearer ${inovaCompanyAKey}`)
+        .set('Idempotency-Key', idempotencyKey)
+        .send({ externalOrderId, dropoffAddress: makeDropoff(83) })
+        .expect(422);
+      expect(rejected.body.error).toMatchObject({
+        code: 'UNROUTABLE_ADDRESS',
+        message: expect.stringContaining('Confira rua, número, cidade, UF e CEP'),
+        retryable: false,
+      });
+      expect(mapsStub.getDistance).not.toHaveBeenCalled();
+      expect(
+        await prisma.delivery.count({
+          where: { companyId: companyAId, externalOrderNumber: externalOrderId },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.partnerDeliveryLink.count({ where: { companyId: companyAId, externalOrderId } }),
+      ).toBe(0);
+
+      const created = await request(app.getHttpServer())
+        .post('/partner/v1/deliveries')
+        .set('Authorization', `Bearer ${inovaCompanyAKey}`)
+        .set('Idempotency-Key', idempotencyKey)
+        .send({ externalOrderId, dropoffAddress: makeDropoff(84) })
+        .expect(201);
+      expect(created.headers['x-idempotency-replayed']).toBe('false');
+      expect(created.body.pricingStatus).toBe('CALCULATED');
+      expect(mapsStub.getDistance).toHaveBeenCalledTimes(1);
+      await releaseDelivery(created.body.id as string);
+    });
+
+    it('Modo A: timeout na localização retorna 503 sem chamar cálculo da rota', async () => {
       const extGeocodeFail = `MAPS-GEOCODE-${uniqueSuffix}`;
       mapsStub.geocode.mockRejectedValueOnce(new GoogleMapsTimeoutError());
       const geocodeFailRes = await request(app.getHttpServer())
@@ -2034,19 +2076,14 @@ describe('Partner API Deliveries, Concurrency, Isolation & Failure Modes (e2e)',
           destinationKnownAtCreation: true,
           dropoffAddress: makeDropoff(83),
         })
-        .expect(201);
-      const geocodeDeliveryId = geocodeFailRes.body.id as string;
-      expect(geocodeFailRes.body.pricingStatus).toBe('CALCULATED');
-      expect(geocodeFailRes.body.totalValue).toBe(12.5);
-      const dbDropoff = await prisma.deliveryAddress.findFirstOrThrow({
-        where: { deliveryId: geocodeDeliveryId, type: 'DROPOFF' },
-      });
-      expect(dbDropoff.street).toBe('Rua Parceiro 83');
-      expect(dbDropoff.lat).toBeNull();
-      expect(dbDropoff.lng).toBeNull();
-      expect(realtimeMock.emitAdminActivity).toHaveBeenCalled();
-
-      await releaseDelivery(geocodeDeliveryId);
+        .expect(503);
+      expect(geocodeFailRes.body.error).toMatchObject({ code: 'MAPS_UNAVAILABLE', retryable: true });
+      expect(mapsStub.getDistance).not.toHaveBeenCalled();
+      expect(
+        await prisma.delivery.count({
+          where: { companyId: companyAId, externalOrderNumber: extGeocodeFail },
+        }),
+      ).toBe(0);
     });
 
     it('Redis: valida cota com Redis ativo, fallback em memória na indisponibilidade, fail-closed (503) e recuperação posterior', async () => {

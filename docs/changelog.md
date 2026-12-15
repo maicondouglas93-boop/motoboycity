@@ -13239,7 +13239,8 @@ log pelo proprio `cmd`, sem o PowerShell ver stderr. Senhas abertas so na
 memoria do processo, a partir dos arquivos DPAPI criados pelo responsavel, com
 `.Trim()` na leitura; variaveis removidas no `finally`.
 
-Artefato: `I:\MOTOboyCityeleases\motoboycity-0.1.0-pilot.24-vc24.apk`,
+Artefato: `I:\MOTOboyCity
+eleases\motoboycity-0.1.0-pilot.24-vc24.apk`,
 **75.176.353 bytes**, SHA-256
 `79EE1C4BC6E960859700EF46F3E8BD2080C420483346DC7532A0EED99C164084`, conferido
 igual entre origem e copia.
@@ -13419,7 +13420,8 @@ compartilhado e sem migration manual.
 
 APK compilado de `3a95432` em worktree curta `C:\m25`, JDK 21, mesma receita do
 `pilot.24`. **BUILD SUCCESSFUL em 8m27**, 427 tarefas, 418 executadas.
-Artefato: `I:\MOTOboyCityeleases\motoboycity-0.1.0-pilot.25-vc25.apk`,
+Artefato: `I:\MOTOboyCity
+eleases\motoboycity-0.1.0-pilot.25-vc25.apk`,
 **75.182.793 bytes**, SHA-256
 `44BFC19CB0C51F4C779BABDFB8602EE94475DF9890E779952FCA2BDE3A046628`, conferido
 igual entre origem e copia. `apksigner`: v2 valida, certificado oficial
@@ -13613,7 +13615,8 @@ mensagem diz.
 
 APK compilado de `38a7773` em worktree curta `C:\m26`, JDK 21, mesma receita.
 **BUILD SUCCESSFUL em 8m17**, 427 tarefas. Artefato:
-`I:\MOTOboyCityeleases\motoboycity-0.1.0-pilot.26-vc26.apk`, **75.184.953
+`I:\MOTOboyCity
+eleases\motoboycity-0.1.0-pilot.26-vc26.apk`, **75.184.953
 bytes**, SHA-256
 `38CC19FC8A80F76FB2AD6B6C4072735808D1A5A6140B009F8858AB531F8ADCD9`, conferido
 igual entre origem e copia. `apksigner`: v2 valida com o certificado oficial
@@ -18438,3 +18441,19 @@ Nenhuma alteração em produção, deploy, migration, commit ou push realizada n
 - A tela inicial mostra o último fechamento do dia no card **Horários da semana**, recolhido por padrão. A grade usa a região da empresa e o horário de Brasília. Exibe intervalos no mesmo dia e indica as faixas que terminam na madrugada seguinte. O aviso de encerramento manual tem precedência.
 - `GET /company/business-hours` fornece a grade e o fechamento no campo opcional `schedule`. Alterações em `apps/api/src/company/business-hours/company-business-hours.service.ts`, `apps/api/src/deliveries/business-hours.ts`, `packages/types/src/pricing.ts`, `apps/company-web/src/app/(app)/page.tsx` e `apps/company-web/src/components/operations/service-closed-notice.tsx`. A consulta e o cache existentes foram reaproveitados. As regras de aceitação de pedidos continuam as mesmas.
 - Jest focado passou com 26 testes nas suítes `company-business-hours.service.spec.ts` e `business-hours.spec.ts`. `pnpm --filter @motoboycity/company-web test` passou com 673 testes, incluindo `service-hours-card.test.tsx`. `pnpm typecheck`, o lint dos arquivos alterados e os builds locais da API e do Company passaram.
+
+## 2026-12-15 — Confirmação do destino no Modo A da Partner API
+
+- Após o pedido `#13319`, o Modo A passou a exigir um ponto confiável para o endereço de entrega antes de consultar a rota e calcular o preço. A rota e o endereço gravado usam o ponto que o Google confirmou. O ERP recebe `422 UNROUTABLE_ADDRESS` para destinos sem confirmação ou sem rota. Após esse erro, pode reenviar o endereço corrigido com os mesmos identificadores. Uma falha temporária do Maps retorna `503 MAPS_UNAVAILABLE`.
+- A validação foi aplicada em `apps/api/src/deliveries/deliveries.service.ts` e `apps/api/src/maps/google-maps.service.ts`. O Swagger e os guias da Partner API e do Inovafarma descrevem a resposta e o reenvio.
+- Passaram 254 testes unitários focados e as suítes E2E de entregas Partner, ciclo operacional e Sandbox em recursos locais descartáveis. Os testes confirmam ausência de rota, cotação e entrega quando a validação do endereço falha. Typecheck e build da API, lint focado, leitura do OpenAPI e `git diff --check` passaram. Correção local.
+
+## 2026-12-15 — Cotação antecipada para entregas Partner no Modo A
+
+- `POST /partner/v1/quotes` usa `quotes:read` para devolver distância, custo em BRL e token criptografado válido por 15 minutos. A criação com `deliveries:create` aceita `quoteToken` e grava a tarifa, o repasse e o ponto já cotados. A cotação está vinculada à empresa, ao sistema parceiro, ao ambiente e aos dados do pedido. O replay de uma criação confirmada conserva o resultado após o vencimento.
+- Alterações no módulo Partner e no cálculo da entrega de destino conhecido, nos contratos de `packages/types` e `packages/validation`, no rótulo da permissão do Admin e no OpenAPI e guias. A Nova Farma usa a cotação para conhecer o custo da operação com entrega gratuita ao cliente.
+- Passaram 12 E2E do Sandbox local e 35 E2E Partner e operacionais com recursos descartáveis. A tarifa alterada no banco de teste preservou os R$ 19,00 da cotação na confirmação. A suíte também cobriu expiração, token adulterado, escopos, isolamento e replay. Passaram 266 testes unitários focados, 12 testes do Admin, typecheck do monorepo, builds da API e Admin, lint focado e `git diff --check`. Publicação hospedada pendente.
+
+## 2026-12-15 — Validação da cotação Partner no Sandbox hospedado
+
+- O commit `a338e6f` manteve a cotação e a criação em R$ 15,00 e 1,77 km no teste com Google Maps real. A entrega fictícia foi cancelada e a chave de teste revogada. A credencial existente da Nova Farma recebeu `quotes:read` no Sandbox.

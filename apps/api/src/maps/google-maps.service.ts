@@ -76,6 +76,10 @@ export interface PontoLocalizado extends Coordinate {
   precisao: PrecisaoDoPonto;
 }
 
+interface GeocodeOptions {
+  rejectPartialMatch?: boolean;
+}
+
 interface RoutesApiRoute {
   distanceMeters?: number;
   duration?: string;
@@ -86,6 +90,7 @@ interface GeocodeApiResponse {
   error_message?: string;
   results?: Array<{
     formatted_address?: string;
+    partial_match?: boolean;
     address_components?: Array<{
       long_name: string;
       short_name: string;
@@ -197,8 +202,8 @@ export class GoogleMapsService {
    * Lanca apenas quando a falha e de infraestrutura (chave ausente, rede,
    * tempo esgotado), porque ai o problema e nosso e nao do endereco.
    */
-  async geocode(address: string): Promise<Coordinate | null> {
-    const ponto = await this.localizar(address);
+  async geocode(address: string, options?: GeocodeOptions): Promise<Coordinate | null> {
+    const ponto = await this.localizar(address, options);
     // Sem precisao de imovel o resultado nao e confiavel para conferir presenca.
     if (!ponto || !PRECISOES_ACEITAS.has(ponto.precisao)) return null;
     return { lat: ponto.lat, lng: ponto.lng };
@@ -214,7 +219,7 @@ export class GoogleMapsService {
    *
    * `null`: o Google não achou nada. Lança só falha de infraestrutura.
    */
-  async localizar(address: string): Promise<PontoLocalizado | null> {
+  async localizar(address: string, options?: GeocodeOptions): Promise<PontoLocalizado | null> {
     const apiKey = this.resolveApiKey();
 
     const url = new URL(GEOCODE_ENDPOINT);
@@ -253,7 +258,10 @@ export class GoogleMapsService {
       );
     }
 
-    const geometria = body.results?.[0]?.geometry;
+    const resultado = body.results?.[0];
+    if (options?.rejectPartialMatch && resultado?.partial_match) return null;
+
+    const geometria = resultado?.geometry;
     const local = geometria?.location;
     if (!local) return null;
 

@@ -142,10 +142,26 @@ export const partnerDropoffAddressSchema = z
   .object(partnerAddressBaseShape)
   .strict();
 
+const partnerServiceTypeIdSchema = z.uuid('serviceTypeId deve ser um UUID válido.');
+
+export const quotePartnerDeliverySchema = z.strictObject({
+  externalOrderId: partnerExternalOrderIdParamSchema,
+  serviceTypeId: partnerServiceTypeIdSchema.optional(),
+  destinationKnownAtCreation: z.literal(true).optional(),
+  dropoffAddress: partnerDropoffAddressSchema,
+  requiresReturn: z.boolean().default(false),
+  scheduledAt: partnerScheduledAtSchema.optional(),
+});
+
 export const createPartnerDeliverySchema = z
   .object({
     externalOrderId: partnerExternalOrderIdParamSchema,
-    serviceTypeId: z.uuid('serviceTypeId deve ser um UUID válido.').optional(),
+    serviceTypeId: partnerServiceTypeIdSchema.optional(),
+    quoteToken: z
+      .string()
+      .max(4096)
+      .regex(/^q1\.[A-Za-z0-9_-]+$/, 'Cotação inválida.')
+      .optional(),
     destinationKnownAtCreation: z.boolean().optional().default(true),
     dropoffAddress: partnerDropoffAddressSchema.optional(),
     referenceAddress: partnerReferenceAddressSchema.optional(),
@@ -180,6 +196,13 @@ export const createPartnerDeliverySchema = z
   })
   .strict()
   .superRefine((data, context) => {
+    if (data.quoteToken && !data.destinationKnownAtCreation) {
+      context.addIssue({
+        code: 'custom',
+        path: ['quoteToken'],
+        message: 'A cotação só pode ser confirmada no Modo A.',
+      });
+    }
     if (data.destinationKnownAtCreation && !data.dropoffAddress) {
       context.addIssue({
         code: 'custom',
@@ -254,5 +277,6 @@ export type RotatePartnerApiKeyPayload = z.infer<typeof rotatePartnerApiKeySchem
 export type PartnerDropoffAddressPayload = z.infer<typeof partnerDropoffAddressSchema>;
 export type PartnerReferenceAddressPayload = z.infer<typeof partnerReferenceAddressSchema>;
 export type CreatePartnerDeliveryPayload = z.infer<typeof createPartnerDeliverySchema>;
+export type QuotePartnerDeliveryPayload = z.infer<typeof quotePartnerDeliverySchema>;
 export type ListPartnerDeliveriesQuery = z.infer<typeof listPartnerDeliveriesQuerySchema>;
 export type CancelPartnerDeliveryPayload = z.infer<typeof cancelPartnerDeliverySchema>;

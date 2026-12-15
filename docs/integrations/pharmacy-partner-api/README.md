@@ -9,7 +9,7 @@
 | Documento | Conteúdo |
 | --- | --- |
 | [`integration-guide.md`](./integration-guide.md) | Arquitetura geral, divisão de responsabilidades, fluxo de criação (Modo A e Modo B), consultas, cancelamento, polling de status, erros e retentativas seguras |
-| [`endpoints-reference.md`](./endpoints-reference.md) | Especificação individual dos 6 endpoints (`/partner/v1/me`, `/partner/v1/deliveries`, `by-external-id`, `/:id`, `/cancel`), schemas JSON, cabeçalhos, códigos HTTP e tabela de erros |
+| [`endpoints-reference.md`](./endpoints-reference.md) | Especificação das rotas de credencial, cotação e entregas, com schemas JSON, cabeçalhos e códigos HTTP |
 | [`authentication-and-idempotency.md`](./authentication-and-idempotency.md) | Formato da API Key, cabeçalhos suportados, escopos (`deliveries:*`), boas práticas de segurança, `externalOrderId`, `Idempotency-Key` e resolução de conflitos |
 | [`integration-examples.md`](./integration-examples.md) | Exemplos prontos em **JavaScript/Node.js (`fetch`)** e **cURL** cobrindo autenticação, criação, consultas, cancelamento, tratamento de erro e retentativa segura |
 | [`operational-flow.md`](./operational-flow.md) | Diagramas Mermaid (fluxograma e sequência) do ciclo completo da venda confirmada até entrega finalizada ou cancelada |

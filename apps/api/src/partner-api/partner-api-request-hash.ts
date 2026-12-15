@@ -8,6 +8,7 @@ import type {
 export interface PartnerCreateRequestHashInput {
   externalOrderId: string;
   serviceTypeId: string;
+  quoteToken?: string;
   destinationKnownAtCreation: boolean;
   dropoffAddress?: PartnerDropoffAddressInput | null;
   referenceAddress?: PartnerReferenceAddressInput | null;
@@ -93,6 +94,7 @@ export function computePartnerCreateRequestHash(
       : null,
     externalOrderId: input.externalOrderId.trim(),
     externalOrderNumber: normalizeOptionalString(input.externalOrderNumber),
+    ...(input.quoteToken && { quoteToken: input.quoteToken }),
     recipientName: normalizeOptionalString(input.recipientName),
     recipientPhone: normalizeOptionalString(input.recipientPhone),
     referenceAddress: input.destinationKnownAtCreation

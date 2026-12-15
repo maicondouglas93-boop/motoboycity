@@ -160,9 +160,32 @@ export interface PartnerReferenceAddressInput {
  */
 export type PartnerDropoffAddressInput = PartnerReferenceAddressInput;
 
+export interface QuotePartnerDeliveryRequest {
+  externalOrderId: string;
+  serviceTypeId?: string;
+  destinationKnownAtCreation?: true;
+  dropoffAddress: PartnerDropoffAddressInput;
+  requiresReturn?: boolean;
+  scheduledAt?: string;
+}
+
+export interface PartnerDeliveryQuote {
+  quoteToken: string;
+  expiresAt: string;
+  externalOrderId: string;
+  serviceTypeId: string;
+  currency: 'BRL';
+  distanceKm: number;
+  totalValue: number;
+  returnValue: number | null;
+  surchargeLabel: string | null;
+  surchargeValue: number | null;
+}
+
 export interface CreatePartnerDeliveryRequest {
   externalOrderId: string;
   serviceTypeId?: string;
+  quoteToken?: string;
   destinationKnownAtCreation?: boolean;
   dropoffAddress?: PartnerDropoffAddressInput;
   referenceAddress?: PartnerReferenceAddressInput;

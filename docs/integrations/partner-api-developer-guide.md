@@ -11,12 +11,13 @@
 
 ## 1. Visão geral da integração
 
-A Partner API (`/partner/v1`) é a porta de entrada REST/JSON oficial do MOTOboyCity para integrações B2B servidor-para-servidor. Ela expõe exatamente **6 endpoints públicos**:
+A Partner API (`/partner/v1`) é a porta de entrada REST/JSON oficial do MOTOboyCity para integrações B2B servidor-para-servidor. Ela expõe **7 endpoints públicos**.
 
 | Método e Rota | Finalidade | Escopo exigido |
 | --- | --- | --- |
 | `GET /partner/v1/me` | Validar credencial, empresa vinculada, `partnerSystem` e parâmetros operacionais | `deliveries:read` |
 | `POST /partner/v1/deliveries` | Criar entrega com idempotência (Modo A ou Modo B) | `deliveries:create` |
+| `POST /partner/v1/quotes` | Cotar preço e distância no Modo A antes de criar | `quotes:read` |
 | `GET /partner/v1/deliveries` | Listar entregas do escopo `(empresa, partnerSystem)` com filtros e paginação | `deliveries:read` |
 | `GET /partner/v1/deliveries/by-external-id/{externalOrderId}` | Consultar entrega pelo identificador externo do ERP | `deliveries:read` |
 | `GET /partner/v1/deliveries/{id}` | Consultar detalhe operacional da entrega pelo UUID do MOTOboyCity | `deliveries:read` |
@@ -79,7 +80,7 @@ Endpoint: `POST /partner/v1/deliveries` (escopo `deliveries:create`).
 2. **Escolha do modo:** defina `destinationKnownAtCreation: true` (padrão quando omitido) para endereço completo conhecido (**Modo A**) ou `false` quando o endereço de entrega não puder ser roteado antecipadamente (**Modo B**).
 3. **Envio ao MOTOboyCity:** envie apenas campos documentados. Campos extras são rejeitados por validação estrita (`400 VALIDATION_ERROR`). Em especial, **não envie `lat` nem `lng`** em `dropoffAddress` ou `referenceAddress`.
 4. **Processamento no servidor:**
-   - **Modo A:** o MOTOboyCity valida empresa, horário/atendimento e modalidade, geocodifica o endereço textual no servidor, calcula distância/valor (`pricingStatus: "CALCULATED"`) e dispara o pedido para a fila ou agendamento (`scheduledAt`).
+   - **Modo A:** o MOTOboyCity valida empresa, horário/atendimento e modalidade, confirma o ponto do endereço textual, calcula distância e valor até esse ponto (`pricingStatus: "CALCULATED"`) e envia o pedido à fila ou ao agendamento (`scheduledAt`). Se o endereço ficar sem confirmação ou sem rota, o ERP recebe `422 UNROUTABLE_ADDRESS` antes da cotação e da criação. Após esse `422`, corrija o endereço e reenvie com os mesmos identificadores.
    - **Modo B:** o pedido entra com `pricingStatus: "PENDING_DELIVERY"` e `totalValue: null` até o entregador confirmar a entrega (ou registrar insucesso) com GPS no aplicativo.
 5. **Persistência no ERP:** armazene o `id` (UUID da entrega), `displayNumber`, `status` e `pricingStatus` retornados com `201 Created` (ou `200 OK` no replay idempotente).
 
@@ -101,6 +102,8 @@ O isolamento e a proteção contra duplicidade operam sobre a chave composta `(c
 ---
 
 ## 7. Diferença entre Modo A e Modo B
+
+No Modo A, o ERP pode obter preço válido por 15 minutos em `POST /partner/v1/quotes`. Envie à criação o `quoteToken`, o `serviceTypeId` retornado e os mesmos `externalOrderId`, `dropoffAddress`, `requiresReturn` e `scheduledAt`. O preço é o custo para a empresa. Para a primeira criação, cotação vencida, incompatível ou com coleta alterada exige outra cotação. Um replay de criação já confirmada continua válido após o vencimento.
 
 | Aspecto | Modo A (`destinationKnownAtCreation: true` ou omitido) | Modo B (`destinationKnownAtCreation: false`) |
 | --- | --- | --- |
