@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Clock, PowerOff } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Clock, PowerOff } from 'lucide-react';
 import { companyBusinessHoursApi } from '@/lib/api-client';
 
 /**
@@ -35,6 +35,71 @@ export function useServiceHours(token: string | null) {
 function faixaLegivel(minuto: number): string {
   const hora = String(Math.floor(minuto / 60) % 24).padStart(2, '0');
   return `${hora}:${String(minuto % 60).padStart(2, '0')}`;
+}
+
+const DAYS = [
+  { weekday: 1, label: 'Segunda-feira' },
+  { weekday: 2, label: 'Terça-feira' },
+  { weekday: 3, label: 'Quarta-feira' },
+  { weekday: 4, label: 'Quinta-feira' },
+  { weekday: 5, label: 'Sexta-feira' },
+  { weekday: 6, label: 'Sábado' },
+  { weekday: 0, label: 'Domingo' },
+];
+
+export function ServiceHoursCard({ token }: { token: string }) {
+  const { data } = useServiceHours(token);
+  if (!data?.schedule) return null;
+
+  const { enabled, todayClosingLabel, windows } = data.schedule;
+
+  return (
+    <details className="group overflow-hidden rounded-xl border border-portal/15 bg-card text-sm">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 hover:bg-portal-soft/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        <Clock className="size-4 shrink-0 text-portal-deep" aria-hidden="true" />
+        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <span className="font-semibold">Horários da semana</span>
+          {!data.manuallyClosed && (
+            <span className="text-muted-foreground">{todayClosingLabel}</span>
+          )}
+        </span>
+        <ChevronDown
+          className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+          aria-hidden="true"
+        />
+      </summary>
+      <div className="border-t border-portal/10 px-4 py-3">
+        {windows.length === 0 ? (
+          <p className="text-muted-foreground">Nenhum horário semanal cadastrado.</p>
+        ) : (
+          <>
+            <p className="mb-2 text-xs text-muted-foreground">
+              {enabled
+                ? 'Horário de Brasília'
+                : 'Horários cadastrados. O fechamento por horário está desativado.'}
+            </p>
+            <dl className="divide-y divide-border/70">
+              {DAYS.map(({ weekday, label }) => {
+                const shifts = windows.filter((window) => window.weekday === weekday);
+                const times = shifts.map(({ startMinute, endMinute }) => {
+                  const nextDay = endMinute <= startMinute || endMinute === 24 * 60;
+                  return `${faixaLegivel(startMinute)}–${faixaLegivel(endMinute)}${nextDay ? ' (dia seguinte)' : ''}`;
+                });
+                return (
+                  <div key={weekday} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2">
+                    <dt className="font-medium">{label}</dt>
+                    <dd className="text-muted-foreground tabular-nums">
+                      {times.length > 0 ? times.join(' · ') : 'Sem horário'}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          </>
+        )}
+      </div>
+    </details>
+  );
 }
 
 export function ServiceClosedNotice({

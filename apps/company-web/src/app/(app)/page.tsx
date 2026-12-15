@@ -26,7 +26,7 @@ import { AddressSetupForm } from '@/components/orders/address-setup-form';
 import { HomeDeliveryTrackingShare } from '@/components/orders/home-delivery-tracking-share';
 import { CompanyOperationsMap } from '@/components/operations/company-operations-map';
 import { OperationalOrderForm } from '@/components/operations/operational-order-form';
-import { ServiceClosedNotice } from '@/components/operations/service-closed-notice';
+import { ServiceClosedNotice, ServiceHoursCard } from '@/components/operations/service-closed-notice';
 import { CustomerForm } from '@/components/customers/customer-form';
 import { FmSoftwarePromo } from '@/components/layout/fm-software-promo';
 import { buildCloneSeed, type CloneSeed } from '@/components/operations/clone-delivery';
@@ -277,6 +277,7 @@ function ConteudoHome() {
         coisa que muda o que a pessoa vai fazer nos próximos minutos.
       */}
       <ServiceClosedNotice token={token} />
+      <ServiceHoursCard token={token} />
 
       {serviceTypesQuery.isError && (
         <p className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">

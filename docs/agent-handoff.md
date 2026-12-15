@@ -140,6 +140,11 @@ agendado (`release-scheduled`), preservando pedidos já em andamento. O evento
 Socket.IO `service:status-changed` atualiza abas abertas do ADM e das lojas em
 tempo real. Não exige novo APK.
 
+Na Home operacional do Company, o card **Horários da semana** mostra o último
+fechamento do dia e abre a grade da região da empresa, no horário de Brasília.
+O aviso de encerramento manual tem precedência. O card usa o campo `schedule`
+do `GET /company/business-hours` e precisa da API atualizada.
+
 ## Publicado — retentativa do backup compatível com `objectCreator`
 
 O ajuste de 23/10/2026 (`c934f2d`) trocou `google-github-actions/upload-cloud-storage@v3`

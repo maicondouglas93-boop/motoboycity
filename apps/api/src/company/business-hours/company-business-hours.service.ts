@@ -4,7 +4,7 @@ import type { User } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AdminPlatformSettingsService } from '../../admin/platform-settings/admin-platform-settings.service';
 import { saoPauloDateParts } from '../../common/sao-paulo-time';
-import { checkBusinessHours } from '../../deliveries/business-hours';
+import { checkBusinessHours, describeBusinessDayClosing } from '../../deliveries/business-hours';
 
 /**
  * O mesmo horário que BLOQUEIA, respondido para quem vai criar o pedido.
@@ -36,42 +36,41 @@ export class CompanyBusinessHoursService {
       throw new ForbiddenException('Usuário não está vinculado a uma empresa.');
     }
 
-    const settings = await this.platformSettings.get();
+    const [settings, windows] = await Promise.all([
+      this.platformSettings.get(),
+      this.prisma.businessHour.findMany({
+        where: { regionId: membro.company.regionId },
+        select: { weekday: true, startMinute: true, endMinute: true },
+        orderBy: [{ weekday: 'asc' }, { startMinute: 'asc' }],
+      }),
+    ]);
+    const agora = new Date();
+    const hoje = saoPauloDateParts(agora).weekday;
+    const schedule = {
+      enabled: settings.businessHoursEnabled,
+      windows,
+      todayClosingLabel:
+        settings.businessHoursEnabled && windows.length > 0
+          ? describeBusinessDayClosing(windows, hoje)
+          : 'Sem fechamento automático',
+    };
+
     if (settings.acceptingOrders === false) {
       return {
         accepting: false,
         manuallyClosed: true,
         nextOpeningLabel: null,
         todayWindows: [],
+        schedule,
       };
     }
 
-    /**
-     * Interruptor desligado significa aceitar sempre — a mesma primeira linha
-     * de `assertWithinBusinessHours`. Se aqui fosse diferente, a loja veria
-     * "fechado" numa operação que aceita o pedido normalmente.
-     */
-    if (!settings.businessHoursEnabled) {
-      return { accepting: true, nextOpeningLabel: null, todayWindows: [] };
+    // O bloqueio continua seguindo a mesma regra da criação de pedidos.
+    if (!settings.businessHoursEnabled || windows.length === 0) {
+      return { accepting: true, nextOpeningLabel: null, todayWindows: [], schedule };
     }
 
-    const windows = await this.prisma.businessHour.findMany({
-      where: { regionId: membro.company.regionId },
-      select: { weekday: true, startMinute: true, endMinute: true },
-      orderBy: [{ weekday: 'asc' }, { startMinute: 'asc' }],
-    });
-    /**
-     * Nenhuma faixa cadastrada também é "aceita sempre". Quem ligou o
-     * interruptor e não configurou nada não pode ter os pedidos recusados por
-     * omissão, e é assim que a criação já se comporta.
-     */
-    if (windows.length === 0) {
-      return { accepting: true, nextOpeningLabel: null, todayWindows: [] };
-    }
-
-    const agora = new Date();
     const { open, nextOpeningLabel } = checkBusinessHours(windows, agora);
-    const hoje = saoPauloDateParts(agora).weekday;
 
     return {
       accepting: open,
@@ -79,6 +78,7 @@ export class CompanyBusinessHoursService {
       todayWindows: windows
         .filter((window) => window.weekday === hoje)
         .map(({ startMinute, endMinute }) => ({ startMinute, endMinute })),
+      schedule,
     };
   }
 }

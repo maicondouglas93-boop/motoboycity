@@ -252,4 +252,10 @@ export interface CompanyBusinessHoursStatus {
   nextOpeningLabel: string | null;
   /** As faixas de hoje, para a loja conferir sem abrir outra tela. */
   todayWindows: { startMinute: number; endMinute: number }[];
+  /** Grade da região da empresa. Pode faltar em versões anteriores da API. */
+  schedule?: {
+    enabled: boolean;
+    windows: Omit<BusinessHourItem, 'id'>[];
+    todayClosingLabel: string;
+  };
 }

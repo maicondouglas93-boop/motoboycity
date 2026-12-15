@@ -1,4 +1,9 @@
-import { checkBusinessHours, describeNextOpening, isOpenAt } from './business-hours';
+import {
+  checkBusinessHours,
+  describeBusinessDayClosing,
+  describeNextOpening,
+  isOpenAt,
+} from './business-hours';
 import { saoPauloLocalToUtc } from '../common/sao-paulo-time';
 
 /** Instante UTC correspondente a uma hora do relógio de Lajinha. */
@@ -19,6 +24,39 @@ const comercial = [
 
 // 24/08/2026 e uma segunda-feira; 22/08 e sabado; 23/08 e domingo.
 describe('horário de funcionamento', () => {
+  describe('último fechamento do dia', () => {
+    it('usa a última faixa, mesmo com pausa no meio do dia', () => {
+      expect(describeBusinessDayClosing(comercial, 1)).toBe('Fecha hoje às 18:00');
+      expect(describeBusinessDayClosing(comercial, 0)).toBe('Sem atendimento hoje');
+    });
+
+    it('inclui faixas que continuam na madrugada do dia seguinte', () => {
+      const windows = [{ weekday: 5, startMinute: h(18), endMinute: h(2) }];
+
+      expect(describeBusinessDayClosing(windows, 5)).toBe('Fecha amanhã às 02:00');
+      expect(describeBusinessDayClosing(windows, 6)).toBe('Fecha hoje às 02:00');
+    });
+
+    it('estende o fechamento quando a faixa seguinte começa sem intervalo', () => {
+      const windows = [
+        { weekday: 5, startMinute: h(18), endMinute: h(2) },
+        { weekday: 6, startMinute: h(2), endMinute: h(6) },
+      ];
+
+      expect(describeBusinessDayClosing(windows, 5)).toBe('Fecha amanhã às 06:00');
+    });
+
+    it('mostra que não há fechamento se a grade cobre a semana inteira', () => {
+      const windows = Array.from({ length: 7 }, (_, weekday) => ({
+        weekday,
+        startMinute: 0,
+        endMinute: h(24),
+      }));
+
+      expect(describeBusinessDayClosing(windows, 1)).toBe('Sem fechamento automático');
+    });
+  });
+
   describe('aberto ou fechado', () => {
     it('sem horário configurado, está aberto', () => {
       // Quem nunca configurou nao pode ter pedido recusado por omissao — quem

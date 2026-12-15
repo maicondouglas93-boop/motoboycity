@@ -54,13 +54,22 @@ describe('horário de funcionamento visto pela loja', () => {
     jest.useRealTimers();
   });
 
-  it('aceita dentro da faixa e devolve as faixas de hoje', async () => {
+  it('aceita dentro da faixa e devolve o fechamento de hoje e a grade completa', async () => {
     const service = await montar();
 
     await expect(service.status(companyUser)).resolves.toEqual({
       accepting: true,
       nextOpeningLabel: null,
       todayWindows: [{ startMinute: 480, endMinute: 1080 }],
+      schedule: {
+        enabled: true,
+        windows: [1, 2, 3, 4, 5].map((weekday) => ({
+          weekday,
+          startMinute: 480,
+          endMinute: 1080,
+        })),
+        todayClosingLabel: 'Fecha hoje às 18:00',
+      },
     });
   });
 
@@ -85,13 +94,12 @@ describe('horário de funcionamento visto pela loja', () => {
     platformSettings.get.mockResolvedValue({ businessHoursEnabled: false });
     const service = await montar();
 
-    await expect(service.status(companyUser)).resolves.toEqual({
+    await expect(service.status(companyUser)).resolves.toMatchObject({
       accepting: true,
       nextOpeningLabel: null,
       todayWindows: [],
+      schedule: { enabled: false, todayClosingLabel: 'Sem fechamento automático' },
     });
-    // Nem consulta as faixas: o interruptor decide antes.
-    expect(prisma.businessHour.findMany).not.toHaveBeenCalled();
   });
 
   it('interruptor ligado sem nenhuma faixa também aceita sempre', async () => {
@@ -124,13 +132,16 @@ describe('horário de funcionamento visto pela loja', () => {
     });
     const service = await montar();
 
-    await expect(service.status(companyUser)).resolves.toEqual({
+    await expect(service.status(companyUser)).resolves.toMatchObject({
       accepting: false,
       manuallyClosed: true,
       nextOpeningLabel: null,
       todayWindows: [],
+      schedule: {
+        enabled: true,
+        windows: expect.arrayContaining([{ weekday: 1, startMinute: 480, endMinute: 1080 }]),
+      },
     });
-    expect(prisma.businessHour.findMany).not.toHaveBeenCalled();
   });
 
   it('não responde a quem não está vinculado a uma empresa', async () => {

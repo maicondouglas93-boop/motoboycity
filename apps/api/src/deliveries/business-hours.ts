@@ -1,5 +1,10 @@
 import { saoPauloDateParts } from '../common/sao-paulo-time';
-import { effectiveWeekday, rangeCoversMinute, type MinuteRange } from '../common/time-window';
+import {
+  effectiveWeekday,
+  rangeCoversMinute,
+  rangeCrossesMidnight,
+  type MinuteRange,
+} from '../common/time-window';
 
 /**
  * Horário de funcionamento da operação.
@@ -90,4 +95,39 @@ export function checkBusinessHours(windows: BusinessHourWindow[], at: Date): Bus
     open,
     nextOpeningLabel: open ? null : describeNextOpening(windows, at),
   };
+}
+
+/** Último fechamento da grade que atende o dia, incluindo as faixas da madrugada. */
+export function describeBusinessDayClosing(windows: BusinessHourWindow[], weekday: number): string {
+  const minutesPerDay = 24 * 60;
+  const intervals: MinuteRange[] = [];
+  // Ontem pode continuar de madrugada. Uma semana completa à frente detecta atendimento contínuo.
+  for (let offset = -1; offset <= 7; offset += 1) {
+    const day = (weekday + offset + 7) % 7;
+    for (const window of windows) {
+      if (window.weekday !== day || window.startMinute === window.endMinute) continue;
+      const startMinute = offset * minutesPerDay + window.startMinute;
+      const endMinute =
+        offset * minutesPerDay +
+        window.endMinute +
+        (rangeCrossesMidnight(window) ? minutesPerDay : 0);
+      if (endMinute > 0) intervals.push({ startMinute, endMinute });
+    }
+  }
+
+  const today = intervals.filter(({ startMinute }) => startMinute < minutesPerDay);
+  if (today.length === 0) return 'Sem atendimento hoje';
+
+  let closing = Math.max(...today.map(({ endMinute }) => endMinute));
+  for (const interval of intervals.sort((a, b) => a.startMinute - b.startMinute)) {
+    if (interval.startMinute > closing) break;
+    closing = Math.max(closing, interval.endMinute);
+  }
+
+  const days = Math.floor(closing / minutesPerDay);
+  if (days >= 8) return 'Sem fechamento automático';
+  const time = formatMinute(closing);
+  if (days === 0) return `Fecha hoje às ${time}`;
+  if (days === 1) return `Fecha amanhã às ${time}`;
+  return `Fecha às ${time} de ${WEEKDAY_LABEL[(weekday + days) % 7]}`;
 }
