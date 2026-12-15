@@ -42,7 +42,7 @@ import type {
   PartnerReferenceAddressInput,
 } from '@motoboycity/types';
 import { Prisma } from '@prisma/client';
-import type { Delivery, DeliveryFailureReason, DeliveryStatus, User } from '@prisma/client';
+import type { CompanyAddress, Delivery, DeliveryFailureReason, DeliveryStatus, User } from '@prisma/client';
 import { AdminPlatformSettingsService } from '../admin/platform-settings/admin-platform-settings.service';
 import { haversineDistanceMeters } from '../common/haversine';
 import { isSandboxEnvironment } from '../common/runtime-environment';
@@ -54,6 +54,8 @@ import {
   GoogleMapsApiError,
   GoogleMapsNoRouteError,
   GoogleMapsNotConfiguredError,
+  type Coordinate,
+  type MapsWaypoint,
   type PontoLocalizado,
   type ReverseGeocodedAddress,
 } from '../maps/google-maps.service';
@@ -120,6 +122,7 @@ interface SystemCreationMetadata {
   externalOrderId?: string;
   onCreatedInTx?: (tx: Prisma.TransactionClient, delivery: Delivery) => Promise<void>;
   partnerApi?: true;
+  partnerQuote?: PartnerQuotePrice;
 }
 
 const DELIVERY_DETAIL_INCLUDE = Prisma.validator<Prisma.DeliveryInclude>()({
@@ -312,6 +315,27 @@ export interface CreatePartnerDeliveryDomainInput {
   requiresReturn: boolean;
   urgent: boolean;
   scheduledAt?: string;
+  quote?: PartnerQuotePrice;
+}
+
+type PartnerQuoteDomainInput = Pick<
+  CreatePartnerDeliveryDomainInput,
+  'companyId' | 'serviceTypeId' | 'requiresReturn' | 'scheduledAt'
+> & { dropoffAddress: PartnerDropoffAddressInput };
+
+interface KnownDestinationPrice {
+  distanceKm: number;
+  totalValue: number;
+  driverValue: number;
+  platformValue: number;
+  returnValue: number | null;
+  surchargeLabel: string | null;
+  surchargeValue: number | null;
+}
+
+export interface PartnerQuotePrice extends KnownDestinationPrice {
+  destination: Coordinate;
+  pickupAddress: string;
 }
 
 export interface CancelPartnerDeliveryDomainInput {
@@ -473,39 +497,7 @@ export class DeliveriesService {
    * e gravando `PartnerDeliveryLink` na mesma transação.
    */
   async createFromPartner(input: CreatePartnerDeliveryDomainInput): Promise<CompanyDeliveryDetail> {
-    const company = await this.prisma.company.findUnique({
-      where: { id: input.companyId },
-      select: { id: true, status: true, regionId: true },
-    });
-    if (!company) {
-      throw new NotFoundException('Empresa não encontrada.');
-    }
-    if (company.status === 'SUSPENDED') {
-      throw new ForbiddenException(
-        'A empresa está suspensa e não pode chamar motoboy ou lançar pedidos.',
-      );
-    }
-    if (company.status !== 'ACTIVE') {
-      throw new ForbiddenException('A empresa precisa estar ativa para lançar pedidos.');
-    }
-
-    try {
-      await this.pricingService.assertPriceable({
-        companyId: company.id,
-        regionId: company.regionId,
-        serviceTypeId: input.serviceTypeId,
-        // Mesmo sem retorno planejado, um insucesso após a coleta exige devolução.
-        requiresReturn: true,
-      });
-    } catch (error) {
-      if (error instanceof ReturnNotSupportedError) {
-        throw new UnprocessableEntityException({
-          message: 'Configure a taxa de retorno da modalidade para criar entregas pela Partner API.',
-          code: 'RETURN_NOT_SUPPORTED',
-        });
-      }
-      throw error;
-    }
+    const company = await this.resolvePartnerCompany(input.companyId, input.serviceTypeId);
 
     const toTextualAddressInput = (
       address: PartnerDropoffAddressInput | PartnerReferenceAddressInput,
@@ -545,6 +537,7 @@ export class DeliveriesService {
 
     const detail = await this.createForResolvedCompany(null, company, payload, {
       partnerApi: true,
+      partnerQuote: input.quote,
       historyNote: `Pedido criado via Partner API (${input.partnerSystem}, chave ${input.keyPrefix}).`,
       onCreatedInTx: async (tx, delivery) => {
         await tx.partnerDeliveryLink.create({
@@ -565,6 +558,137 @@ export class DeliveriesService {
       ...detail,
       failureReason: null,
     };
+  }
+
+  async quoteFromPartner(input: PartnerQuoteDomainInput): Promise<PartnerQuotePrice> {
+    const company = await this.resolvePartnerCompany(input.companyId, input.serviceTypeId);
+    const pickup = await this.findPrimaryPickupAddress(company.id);
+    await this.assertCanLaunchDelivery(company.regionId, input.scheduledAt);
+
+    const pickupAddress = this.formatAddress(pickup);
+    const destination = await this.confirmPartnerDestination(this.formatAddress(input.dropoffAddress));
+    const price = await this.quoteKnownDestination(pickupAddress, destination, {
+      companyId: company.id,
+      regionId: company.regionId,
+      serviceTypeId: input.serviceTypeId,
+      requiresReturn: input.requiresReturn,
+    });
+    return { ...price, pickupAddress, destination };
+  }
+
+  private async resolvePartnerCompany(companyId: string, serviceTypeId: string) {
+    const company = await this.prisma.company.findUnique({
+      where: { id: companyId },
+      select: { id: true, status: true, regionId: true },
+    });
+    if (!company) throw new NotFoundException('Empresa não encontrada.');
+    if (company.status === 'SUSPENDED') {
+      throw new ForbiddenException(
+        'A empresa está suspensa e não pode chamar motoboy ou lançar pedidos.',
+      );
+    }
+    if (company.status !== 'ACTIVE') {
+      throw new ForbiddenException('A empresa precisa estar ativa para lançar pedidos.');
+    }
+
+    try {
+      await this.pricingService.assertPriceable({
+        companyId: company.id,
+        regionId: company.regionId,
+        serviceTypeId,
+        // Mesmo sem retorno planejado, um insucesso após a coleta exige devolução.
+        requiresReturn: true,
+      });
+    } catch (error) {
+      if (error instanceof ReturnNotSupportedError) {
+        throw new UnprocessableEntityException({
+          message: 'Configure a taxa de retorno da modalidade para criar entregas pela Partner API.',
+          code: 'RETURN_NOT_SUPPORTED',
+        });
+      }
+      throw error;
+    }
+    return company;
+  }
+
+  private async findPrimaryPickupAddress(companyId: string): Promise<CompanyAddress> {
+    const address = await this.prisma.companyAddress.findFirst({
+      where: { companyId, isPrimary: true },
+    });
+    if (!address) {
+      throw new ConflictException('A empresa ainda não tem um endereço de coleta cadastrado.');
+    }
+    return address;
+  }
+
+  private async confirmPartnerDestination(address: string): Promise<Coordinate> {
+    let point: Coordinate | null;
+    try {
+      point = await this.googleMapsService.geocode(address, { rejectPartialMatch: true });
+    } catch (error) {
+      this.throwRouteFailure(error);
+    }
+    if (!point) {
+      throw new UnprocessableEntityException({
+        code: 'UNROUTABLE_ADDRESS',
+        message:
+          'Não foi possível confirmar o endereço de entrega. Confira rua, número, cidade, UF e CEP e reenvie.',
+      });
+    }
+    return point;
+  }
+
+  private async quoteKnownDestination(
+    origin: string,
+    destination: MapsWaypoint,
+    input: Omit<PricingQuoteInput, 'distanceKm'>,
+  ): Promise<KnownDestinationPrice> {
+    let distanceKm: number;
+    try {
+      const distance = await this.googleMapsService.getDistance({ origin: { address: origin }, destination });
+      distanceKm = distance.distanceKm;
+    } catch (error) {
+      this.throwRouteFailure(error);
+    }
+
+    try {
+      const quote = await this.pricingService.quote({ ...input, distanceKm });
+      return {
+        distanceKm,
+        totalValue: quote.totalValue,
+        driverValue: quote.driverValue,
+        platformValue: quote.platformValue,
+        returnValue: quote.returnValue > 0 ? quote.returnValue : null,
+        surchargeLabel: quote.surchargeLabel,
+        surchargeValue: quote.surchargeValue > 0 ? quote.surchargeValue : null,
+      };
+    } catch (error) {
+      if (error instanceof ReturnNotSupportedError) {
+        throw new UnprocessableEntityException({
+          message: error.message,
+          code: 'RETURN_NOT_SUPPORTED',
+        });
+      }
+      throw error;
+    }
+  }
+
+  private throwRouteFailure(error: unknown): never {
+    if (error instanceof GoogleMapsNotConfiguredError) {
+      throw new InternalServerErrorException(
+        'Cálculo de distância não está configurado. Contate o suporte.',
+      );
+    }
+    // A loja online pode seguir com preço diferido quando o Google não acha caminho.
+    if (error instanceof GoogleMapsNoRouteError) {
+      throw new ServiceUnavailableException({
+        message: 'O Google não achou um caminho até o endereço deste pedido.',
+        code: 'DELIVERY_ROUTE_NOT_FOUND',
+      });
+    }
+    throw new ServiceUnavailableException(
+      'Não foi possível calcular a distância deste pedido agora. Tente novamente em instantes.',
+    );
   }
 
   /**
@@ -1055,77 +1179,35 @@ export class DeliveriesService {
       }
     }
 
-    const pickupAddress = await this.prisma.companyAddress.findFirst({
-      where: { companyId: company.id, isPrimary: true },
-    });
-    if (!pickupAddress) {
-      throw new ConflictException('A empresa ainda não tem um endereço de coleta cadastrado.');
-    }
-
+    const pickupAddress = await this.findPrimaryPickupAddress(company.id);
     await this.assertCanLaunchDelivery(company.regionId, payload.scheduledAt);
 
     const destinationKnownAtCreation = payload.destinationKnownAtCreation ?? true;
-
-    let distanceKm: number | null = null;
-    let totalValue: number | null = null;
-    let driverValue: number | null = null;
-    let platformValue: number | null = null;
-    let returnValue: number | null = null;
-    // Nome e valor da taxa adicional vigente, congelados junto com o preco.
-    let surchargeLabel: string | null = null;
-    let surchargeValue: number | null = null;
+    let price: KnownDestinationPrice | null = null;
+    let partnerDestination: Coordinate | null = null;
 
     if (destinationKnownAtCreation) {
-      const dropoffAddress = payload.dropoffAddress!;
-      try {
-        const distance = await this.googleMapsService.getDistance({
-          origin: { address: this.formatAddress(pickupAddress) },
-          destination: { address: this.formatAddress(dropoffAddress) },
-        });
-        distanceKm = distance.distanceKm;
-      } catch (error) {
-        if (error instanceof GoogleMapsNotConfiguredError) {
-          throw new InternalServerErrorException(
-            'Cálculo de distância não está configurado. Contate o suporte.',
-          );
-        }
-        // Só esta falha diz algo sobre o ENDEREÇO (o Google não achou caminho até
-        // ele): quem cria por pedido da loja online pode seguir sem o preço.
-        if (error instanceof GoogleMapsNoRouteError) {
-          throw new ServiceUnavailableException({
-            message: 'O Google não achou um caminho até o endereço deste pedido.',
-            code: 'DELIVERY_ROUTE_NOT_FOUND',
+      const origin = this.formatAddress(pickupAddress);
+      const address = this.formatAddress(payload.dropoffAddress!);
+      const acceptedQuote = system?.partnerQuote;
+      if (acceptedQuote) {
+        if (acceptedQuote.pickupAddress !== origin) {
+          throw new UnprocessableEntityException({
+            code: 'QUOTE_PICKUP_CHANGED',
+            message: 'O endereço de coleta mudou. Solicite uma nova cotação.',
           });
         }
-        throw new ServiceUnavailableException(
-          'Não foi possível calcular a distância deste pedido agora. Tente novamente em instantes.',
-        );
-      }
-
-      let quote;
-      try {
-        quote = await this.pricingService.quote({
+        price = acceptedQuote;
+        partnerDestination = acceptedQuote.destination;
+      } else {
+        partnerDestination = system?.partnerApi ? await this.confirmPartnerDestination(address) : null;
+        price = await this.quoteKnownDestination(origin, partnerDestination ?? { address }, {
           companyId: company.id,
           regionId: company.regionId,
           serviceTypeId: payload.serviceTypeId,
-          distanceKm,
           requiresReturn: payload.requiresReturn ?? false,
         });
-      } catch (error) {
-        if (error instanceof ReturnNotSupportedError) {
-          throw new UnprocessableEntityException({
-            message: error.message,
-            code: 'RETURN_NOT_SUPPORTED',
-          });
-        }
-        throw error;
       }
-      totalValue = quote.totalValue;
-      driverValue = quote.driverValue;
-      platformValue = quote.platformValue;
-      returnValue = quote.returnValue > 0 ? quote.returnValue : null;
-      surchargeLabel = quote.surchargeLabel;
-      surchargeValue = quote.surchargeValue > 0 ? quote.surchargeValue : null;
     }
 
     const initialStatus: DeliveryStatus = payload.scheduledAt ? 'SCHEDULED' : 'AWAITING_DRIVER';
@@ -1137,9 +1219,11 @@ export class DeliveriesService {
      * Fora da transacao de proposito: geocodificar e chamada de rede, e segurar
      * uma transacao aberta esperando o Google prenderia conexao do banco.
      */
-    const coordenadaDoDestino = destinationKnownAtCreation
-      ? await this.resolverCoordenadaDoDestino(payload.dropoffAddress!)
-      : { lat: null, lng: null };
+    const coordenadaDoDestino =
+      partnerDestination ??
+      (destinationKnownAtCreation
+        ? await this.resolverCoordenadaDoDestino(payload.dropoffAddress!)
+        : { lat: null, lng: null });
     const companyCustomerId = await this.resolveCompanyCustomerId(
       company.id,
       payload.recipientPhone,
@@ -1161,12 +1245,12 @@ export class DeliveriesService {
             status: initialStatus,
             scheduledAt: payload.scheduledAt ? new Date(payload.scheduledAt) : null,
             destinationKnownAtCreation,
-            distanceKm,
-            totalValue,
-            driverValue,
-            platformValue,
-            surchargeLabel,
-            surchargeValue,
+            distanceKm: price?.distanceKm ?? null,
+            totalValue: price?.totalValue ?? null,
+            driverValue: price?.driverValue ?? null,
+            platformValue: price?.platformValue ?? null,
+            surchargeLabel: price?.surchargeLabel ?? null,
+            surchargeValue: price?.surchargeValue ?? null,
             paymentMethod: 'BILLED',
             recipientName: payload.recipientName,
             recipientPhone: payload.recipientPhone,
@@ -1178,7 +1262,7 @@ export class DeliveriesService {
             requiresCollectionRecipient: payload.requiresCollectionRecipient ?? false,
             pickupSurchargeChargedToDriver: payload.pickupSurchargeChargedToDriver ?? false,
             requiresReturn: payload.requiresReturn ?? false,
-            returnValue,
+            returnValue: price?.returnValue ?? null,
           },
         });
 

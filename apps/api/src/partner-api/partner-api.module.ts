@@ -5,6 +5,7 @@ import { isRedisEnabled } from '../common/runtime-environment';
 import { DeliveriesModule } from '../deliveries/deliveries.module';
 import { AdminPartnerKeysController } from './controllers/admin-partner-keys.controller';
 import { PartnerMeController } from './controllers/partner-me.controller';
+import { PartnerQuotesController } from './controllers/partner-quotes.controller';
 import { PartnerDocsController } from './docs/partner-docs.controller';
 import { PartnerApiKeyGuard } from './guards/partner-api-key.guard';
 import { PartnerRateLimitGuard } from './guards/partner-rate-limit.guard';
@@ -18,6 +19,7 @@ import {
 import { PartnerExceptionFilter } from './partner-api.exception';
 import { PartnerDeliveriesController } from './partner-deliveries.controller';
 import { PartnerDeliveriesService } from './partner-deliveries.service';
+import { PartnerQuoteTokenService } from './partner-quote-token.service';
 import { PartnerApiKeysService } from './services/partner-api-keys.service';
 import { PartnerRateLimitService } from './services/partner-rate-limit.service';
 
@@ -27,12 +29,14 @@ import { PartnerRateLimitService } from './services/partner-rate-limit.service';
     AdminPartnerKeysController,
     PartnerMeController,
     PartnerDeliveriesController,
+    PartnerQuotesController,
     PartnerDocsController,
   ],
   providers: [
     PartnerApiKeysService,
     PartnerRateLimitService,
     PartnerDeliveriesService,
+    PartnerQuoteTokenService,
     PartnerApiKeyGuard,
     PartnerScopesGuard,
     PartnerRateLimitGuard,

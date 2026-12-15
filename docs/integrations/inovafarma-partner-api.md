@@ -27,6 +27,28 @@ A API Key fornece autorização de longa duração vinculada à empresa. Por iss
 
 ---
 
+## Cotar e confirmar no Modo A
+
+O ERP pode mostrar ao operador da Nova Farma o custo da corrida para a farmácia antes de solicitá-la. O valor cotado é em reais. A política da farmácia é oferecer entrega gratuita ao cliente.
+
+1. Envie `POST /partner/v1/quotes`, com a permissão `quotes:read` e um pedido como o exemplo abaixo. A resposta inclui `distanceKm`, `totalValue`, `serviceTypeId`, `quoteToken` e `expiresAt`.
+2. Dentro de 15 minutos, envie `POST /partner/v1/deliveries` com `deliveries:create`, o `quoteToken`, o `serviceTypeId` retornado e os mesmos `externalOrderId`, endereço, retorno e agendamento. Inclua os dados do destinatário conforme necessário. A criação confirma o custo da cotação.
+3. Trate `422 QUOTE_EXPIRED`, `422 INVALID_QUOTE` e `422 QUOTE_PICKUP_CHANGED` solicitando nova cotação. Após uma criação confirmada, mantenha o mesmo payload e a mesma `Idempotency-Key` ao repetir a requisição.
+
+```json
+{
+  "externalOrderId": "VENDA-EXEMPLO-312",
+  "dropoffAddress": {
+    "street": "Rua Exemplo",
+    "number": "35",
+    "city": "São Paulo",
+    "state": "SP",
+    "zip": "01001000"
+  },
+  "requiresReturn": false
+}
+```
+
 ## B. Autenticação
 
 ### Como enviar a API Key
@@ -415,7 +437,7 @@ Em erros de validação de campo (`400 VALIDATION_ERROR`), a API inclui `details
 | `404` | `DELIVERY_NOT_FOUND`, `NOT_FOUND` | `false` | Conferir identificador e escopo da loja/sistema parceiro. |
 | `409` | `EXTERNAL_ORDER_CONFLICT`, `IDEMPOTENCY_KEY_REUSED`, `DELIVERY_ALREADY_COMPLETED`, `DELIVERY_NOT_CANCELLABLE`, `OUTSIDE_BUSINESS_HOURS`, `CONFLICT` | `false` | Não retentar cegamente; tratar regra de negócio ou, após cancelamento, usar novo identificador. |
 | `409` | `SERVICE_CLOSED` | `true` | Atendimentos encerrados temporariamente pela central; notificar loja e aguardar reabertura antes de reenviar. |
-| `422` | `SERVICE_TYPE_UNAVAILABLE`, `RETURN_NOT_SUPPORTED`, `PRICING_NOT_CONFIGURED`, `PICKUP_ADDRESS_NOT_CONFIGURED`, `DISPATCH_NOT_CONFIGURED`, `UNROUTABLE_ADDRESS`, `UNPROCESSABLE_ENTITY` | `false` | Em `UNROUTABLE_ADDRESS`, revisar texto do endereço ou optar explicitamente pelo Modo B com novo `externalOrderId`. Demais casos exigem ajuste cadastral da loja/tarifa no MOTOboyCity. |
+| `422` | `SERVICE_TYPE_UNAVAILABLE`, `RETURN_NOT_SUPPORTED`, `PRICING_NOT_CONFIGURED`, `PICKUP_ADDRESS_NOT_CONFIGURED`, `DISPATCH_NOT_CONFIGURED`, `UNROUTABLE_ADDRESS`, `UNPROCESSABLE_ENTITY` | `false` | Em `UNROUTABLE_ADDRESS`, o destino ficou sem confirmação ou sem rota. Confira o endereço e reenvie com os mesmos `externalOrderId` e `Idempotency-Key` após esse `422`. Demais casos exigem ajuste cadastral da loja ou tarifa no MOTOboyCity. |
 | `429` | `RATE_LIMIT_EXCEEDED` | `true` | Respeitar cabeçalho `Retry-After` (segundos) antes de retentar; reduzir frequência de polling. |
 | `503` | `MAPS_UNAVAILABLE`, `SERVICE_UNAVAILABLE` | `true` | Executar backoff exponencial mantendo os **mesmos** `externalOrderId` e `Idempotency-Key`. |
 | `500` | `INTERNAL_ERROR` | `false` | Registrar `error.requestId`, consultar se o pedido foi criado (`by-external-id`) em caso de criação e acionar suporte se persistir. |

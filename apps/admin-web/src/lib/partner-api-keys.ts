@@ -34,9 +34,8 @@ export const PARTNER_SCOPE_META: Record<PartnerApiScope, PartnerScopeMeta> = {
     description: 'Permite cancelar entregas elegíveis antes do aceite do entregador.',
   },
   'quotes:read': {
-    label: 'Consultar cotações (reservado)',
-    description: 'Escopo reservado para evolução futura; sem rota pública na v1.',
-    reserved: true,
+    label: 'Consultar cotações',
+    description: 'Permite cotar o preço de entregas no Modo A antes de criar o pedido.',
   },
 };
 

@@ -74,6 +74,8 @@ secrets nem conteúdo de `.env` em nenhum dos três.
 
 ## Implementada localmente (não publicada/homologada) — Partner API B2B (`v1`)
 
+- **Modo A no Sandbox:** a cotação confirma o destino e mantém o preço por 15 minutos. O ERP consulta `POST /partner/v1/quotes` e confirma na criação com `quoteToken`. A publicação hospedada deste recorte destina-se ao Sandbox. A liberação comercial fica pendente.
+
 - **Etapa 19A no worktree:** criação e cancelamento Partner confirmam o estado gravado quando a fila falha depois da transação. O cancelamento expira a oferta pendente na mesma transação, e a varredura existente recupera despacho e agendamento. Repetições idênticas de agendamentos retornam o mesmo ID após o horário.
 - **Etapa 19B no worktree:** a Partner API exige tarifa de retorno na tabela efetiva dos Modos A e B. O Sandbox confere as duas URLs de banco e bloqueia cancelamento de concluídas e ajuste de valores no Admin. O CI seleciona explicitamente as suítes operacional e Sandbox, com serviços descartáveis. Antes de liberar, falta confirmar a execução no GitHub Actions, acordar as tarifas por modalidade da farmácia e preparar os destinos aprovados no Sandbox hospedado.
 - **Etapa 21 no worktree:** o teste Aiqfome completa a fixture sintética para confirmar o bloqueio HTTP 403 sem saída externa. O E2E operacional disputa a primeira conclusão de uma entrega Partner e confere um repasse e um incremento no saldo bloqueado. O exemplo do Sandbox documenta as três variáveis de destino exigidas. A confirmação no GitHub Actions depende da publicação autorizada do commit.

@@ -310,7 +310,7 @@ describe('PartnerDocsController e segurança Swagger UI / OpenAPI', () => {
       expect(bundleReads).toHaveLength(1);
     });
 
-    it('serve o arquivo OpenAPI original com exatamente os 6 endpoints públicos e sem rotas internas ou chaves reais', async () => {
+    it('serve o arquivo OpenAPI original com exatamente os 7 endpoints públicos e sem rotas internas ou chaves reais', async () => {
       const yamlRes = await request(app.getHttpServer()).get('/partner/openapi.yaml').expect(200);
       expect(yamlRes.headers['content-type']).toContain('application/yaml');
       expect(yamlRes.headers['x-content-type-options']).toBe('nosniff');
@@ -324,6 +324,7 @@ describe('PartnerDocsController e segurança Swagger UI / OpenAPI', () => {
       const pathEntries = [...pathsBlock.matchAll(/^ {2}(\/[^:\n]+):/gm)].map((m) => m[1]);
       expect(pathEntries).toEqual([
         '/partner/v1/me',
+        '/partner/v1/quotes',
         '/partner/v1/deliveries',
         '/partner/v1/deliveries/by-external-id/{externalOrderId}',
         '/partner/v1/deliveries/{id}',
@@ -345,6 +346,7 @@ describe('PartnerDocsController e segurança Swagger UI / OpenAPI', () => {
       }
       expect(operations).toEqual([
         'GET /partner/v1/me',
+        'POST /partner/v1/quotes',
         'POST /partner/v1/deliveries',
         'GET /partner/v1/deliveries',
         'GET /partner/v1/deliveries/by-external-id/{externalOrderId}',

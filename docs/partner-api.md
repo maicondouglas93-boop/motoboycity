@@ -87,7 +87,7 @@ Escopos definidos em `partnerApiScopeValues`:
 - `deliveries:create` — criação idempotente de entregas (`POST /partner/v1/deliveries`)
 - `deliveries:read` — identificação da credencial (`GET /partner/v1/me`) e consultas (`GET /partner/v1/deliveries*`)
 - `deliveries:cancel` — cancelamento pré-aceite (`POST /partner/v1/deliveries/:id/cancel`)
-- `quotes:read` — reservado no catálogo de escopos para evolução futura (nenhuma rota `/partner/v1/quotes` está exposta nesta etapa)
+- `quotes:read` — consulta de preço do Modo A em `POST /partner/v1/quotes`.
 
 ---
 
@@ -143,6 +143,7 @@ Base path: `/partner/v1`
 - **Campos do payload (`createPartnerDeliverySchema`, `.strict()`):**
   - `externalOrderId` *(obrigatório, 1..100 chars)*
   - `serviceTypeId` *(UUID opcional; se omitido usa `defaultServiceTypeId` da credencial)*
+  - `quoteToken` *(opcional e exclusivo do Modo A; conserva preço e distância de uma cotação confirmada dentro da validade)*
   - `destinationKnownAtCreation` *(boolean opcional, padrão `true`)*
   - `dropoffAddress` *(obrigatório no Modo A, proibido no Modo B; campos estritamente textuais: `street`, `number`, `complement?`, `city`, `state` (UF 2 letras), `zip` (8..9 chars), `referenceNote?` — **proibido enviar `lat` ou `lng`**)*
   - `referenceAddress` *(opcional no Modo B, proibido no Modo A; mesmos campos estritamente textuais, sem `lat`/`lng`)*
@@ -192,13 +193,21 @@ Base path: `/partner/v1`
 
 ## 7. Modo A e Modo B
 
+### Cotação antecipada no Modo A
+
+`POST /partner/v1/quotes` aceita `externalOrderId`, `dropoffAddress`, `serviceTypeId` opcional, `requiresReturn` e `scheduledAt` opcional. O escopo `quotes:read` autoriza a consulta de preço da empresa. A cotação tem validade de 15 minutos. `totalValue` é o custo da corrida para a empresa e já inclui retorno e adicional quando cobrados.
+
+Envie `quoteToken` na criação com os mesmos `externalOrderId`, `dropoffAddress`, `requiresReturn` e `scheduledAt`, além do `serviceTypeId` retornado na cotação. O escopo `deliveries:create` autoriza a confirmação. A API mantém o preço e a distância cotados para essa criação. Reenvios idênticos retornam a mesma entrega mesmo após a validade da cotação.
+
+A API usa um token autenticado e criptografado, limitado à empresa, ao parceiro, ao ambiente e aos dados da cotação. Mudança de coleta, de modalidade ou de dados do pedido exige nova cotação. A gravação da entrega usa o vínculo idempotente existente.
+
 ### Modo A — Destino conhecido (`destinationKnownAtCreation: true`)
 
 1. O parceiro envia apenas o endereço textual completo em `dropoffAddress` (**nunca** `lat`/`lng`).
 2. `DeliveriesService.createFromPartner()` aciona o fluxo real:
-   - `GoogleMapsService.getDistance()` calcula a distância entre endereço primário da loja e `dropoffAddress`.
+   - `GoogleMapsService.geocode()` confirma um ponto do endereço, com precisão de imóvel ou estimativa entre números da rua. Um resultado parcial ou sem essa precisão retorna `422 UNROUTABLE_ADDRESS` antes de cotar ou criar a entrega.
+   - `GoogleMapsService.getDistance()` calcula a distância entre o endereço primário da loja e o ponto confirmado da entrega, que também fica gravado no pedido.
    - `PricingService.quote()` calcula `totalValue`, `returnValue` (se `requiresReturn`) e taxa adicional vigente (`surchargeLabel`/`surchargeValue`).
-   - `GoogleMapsService.geocode()` geocodifica o destino textual (em caso de falha isolada de geocode, o sistema degrada com segurança para `lat/lng = null` + aviso operacional no ADM sem abortar a corrida).
 3. A resposta retorna `pricingStatus: 'CALCULATED'`, `distanceKm` e `totalValue`.
 
 ### Modo B — Destino não conhecido (`destinationKnownAtCreation: false`)
@@ -289,7 +298,8 @@ Base path: `/partner/v1`
 | `422` | `PRICING_NOT_CONFIGURED` | `false` | Região inativa, tabela ausente ou comissão/distância inválida. |
 | `422` | `PICKUP_ADDRESS_NOT_CONFIGURED` | `false` | Empresa sem endereço primário de coleta. |
 | `422` | `DISPATCH_NOT_CONFIGURED` | `false` | `dispatchOfferTimeoutSeconds` não configurado no sistema. |
-| `422` | `UNROUTABLE_ADDRESS` | `false` | Google Maps não encontrou rota viária para o destino textual. |
+| `422` | `UNROUTABLE_ADDRESS` | `false` | Destino sem ponto confirmado ou sem rota viária no Modo A. Confira rua, número, cidade, UF e CEP antes de reenviar. A tentativa rejeitada não cria entrega nem consome a chave de idempotência. |
+| `422` | `QUOTE_EXPIRED`, `INVALID_QUOTE`, `QUOTE_PICKUP_CHANGED` | `false` | Cotação vencida, inválida ou incompatível com o pedido ou a coleta atual. Solicite outra cotação antes da primeira criação. |
 | `422` | `UNPROCESSABLE_ENTITY` | `false` | Código genérico de entidade não processável para erro 422 sem código próprio. |
 | `429` | `RATE_LIMIT_EXCEEDED` | `true` | Cota por chave ou limite anti-brute-force por IP excedidos (consultar `Retry-After`). |
 | `503` | `MAPS_UNAVAILABLE` | `true` | Timeout ou indisponibilidade da API do Google Maps. |
@@ -469,7 +479,7 @@ Content-Type: application/json
 
 ## 12. Limitações Conhecidas
 
-1. **Escopo funcional da fase 3.4:** não expõe ainda webhooks outbound para parceiros, endpoint dedicado de cotação (`/partner/v1/quotes`) nem criação de entregas em lote via Partner API.
+1. **Escopo funcional:** a Partner API oferece criação avulsa, cotação de Modo A, consulta por polling e cancelamento pré-aceite. Webhooks outbound e criação em lote ficam fora desse escopo.
 2. **Cancelamento após aceite:** a Partner API permite cancelar somente em `SCHEDULED` ou `AWAITING_DRIVER`; após aceite pelo motoboy o cancelamento deve ocorrer pela operação da central/ADM.
 3. **Semântica de strings vazias vs campos obrigatórios:** no contrato Zod de criação (`createPartnerDeliverySchema`), campos opcionais não aceitam `null`, e campos textuais nomeados (`recipientName`, `driverNote`, `externalOrderNumber`) exigem `.min(1)`; apenas `complement` e `referenceNote` nos endereços aceitam string vazia (`""` / `"   "`), normalizada para `null` em `computePartnerCreateRequestHash()`.
 4. **Semântica conservadora de `externalOrderNumber` no hash:** se uma chamada omite `externalOrderNumber` e outra envia explicitamente `externalOrderNumber === externalOrderId`, o hash difere propositalmente (`null` vs valor explícito) para evitar mesclar requisições distintas.

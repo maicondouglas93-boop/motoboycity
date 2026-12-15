@@ -145,7 +145,7 @@ test('escopos e rótulos de status expõem descrições consistentes', () => {
   assert.equal(formatPartnerScopeLabel('deliveries:create'), 'Criar entregas');
   assert.equal(formatPartnerScopeLabel('deliveries:read'), 'Consultar entregas');
   assert.equal(formatPartnerScopeLabel('deliveries:cancel'), 'Cancelar entregas');
-  assert.equal(PARTNER_SCOPE_META['quotes:read'].reserved, true);
+  assert.ok(!PARTNER_SCOPE_META['quotes:read'].reserved);
   assert.equal(PARTNER_KEY_STATUS_LABEL.ACTIVE, 'Ativa');
   assert.equal(PARTNER_KEY_STATUS_LABEL.REVOKED, 'Revogada');
   assert.equal(PARTNER_KEY_EFFECTIVE_STATUS_LABEL.EXPIRED, 'Expirada');

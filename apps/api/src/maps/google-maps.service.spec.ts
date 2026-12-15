@@ -42,11 +42,12 @@ describe('GoogleMapsService', () => {
   });
 
   describe('geocode', () => {
-    function resultado(locationType: string) {
+    function resultado(locationType: string, partialMatch?: boolean) {
       return {
         status: 'OK',
         results: [
           {
+            partial_match: partialMatch,
             geometry: {
               location: { lat: -20.1522, lng: -41.6232 },
               location_type: locationType,
@@ -71,6 +72,14 @@ describe('GoogleMapsService', () => {
       fetchSpy.mockResolvedValue(jsonResponse(resultado('RANGE_INTERPOLATED')));
 
       await expect(service.geocode('Rua X, 1')).resolves.not.toBeNull();
+    });
+
+    it('descarta uma correspondência parcial na validação do destino Partner', async () => {
+      config.get.mockReturnValue('fake-api-key');
+      fetchSpy.mockResolvedValue(jsonResponse(resultado('ROOFTOP', true)));
+
+      await expect(service.geocode('Rua X, 1', { rejectPartialMatch: true })).resolves.toBeNull();
+      await expect(service.geocode('Rua X, 1')).resolves.toEqual({ lat: -20.1522, lng: -41.6232 });
     });
 
     it('descarta APPROXIMATE, que é o centro da cidade e não o endereço', async () => {

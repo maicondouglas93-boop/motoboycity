@@ -226,7 +226,7 @@ test('PartnerKeysTable exibe prefixo, escopos legíveis, status efetivo e açõe
   assert.match(html, /Criar entregas/);
   assert.match(html, /Consultar entregas/);
   assert.match(html, /Cancelar entregas/);
-  assert.match(html, /Consultar cotações \(reservado\)/);
+  assert.match(html, /Consultar cotações/);
   assert.match(html, /Modalidade padrão: Motoboy Padrão/);
   assert.match(html, /120 req\/min/);
   assert.match(html, /Ativa/);
@@ -332,8 +332,8 @@ test('CreatePartnerKeyDialog lista escopos, sugestões, modalidades ativas e avi
   assert.match(html, /Criar entregas/);
   assert.match(html, /Consultar entregas/);
   assert.match(html, /Cancelar entregas/);
-  assert.match(html, /Consultar cotações \(reservado\)/);
-  assert.match(html, /Reservado/);
+  assert.match(html, /Consultar cotações/);
+  assert.doesNotMatch(html, /Reservado/);
   assert.match(html, /Entrega Moto/);
   assert.doesNotMatch(html, /Utilitário Inativo/);
   assert.match(html, /Suspensa/);

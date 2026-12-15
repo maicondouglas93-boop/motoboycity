@@ -77,6 +77,12 @@ curl -sS -X GET "$MOTOBOYCITY_API_URL/partner/v1/me" \
 
 ---
 
+## `POST /partner/v1/quotes`
+
+Use `quotes:read` para consultar o preço do Modo A. Envie `externalOrderId`, `dropoffAddress`, `requiresReturn` e, quando aplicáveis, `serviceTypeId` e `scheduledAt`. A resposta `200` traz o custo da corrida para a empresa em BRL, a distância, o `serviceTypeId`, o `quoteToken` e o `expiresAt`. A cotação vale por 15 minutos.
+
+Para confirmar o preço, envie o token à criação com a modalidade retornada e os mesmos dados da cotação. Em `422 QUOTE_EXPIRED`, `INVALID_QUOTE` ou `QUOTE_PICKUP_CHANGED`, solicite nova cotação. O replay de uma entrega já criada usa o payload original e segue disponível depois da validade.
+
 ## 2. `POST /partner/v1/deliveries`
 
 ### Finalidade e Escopo
@@ -303,7 +309,7 @@ Resposta (`201 Created`):
 | `409` | `IDEMPOTENCY_KEY_REUSED` | `false` | Mesma `Idempotency-Key` reutilizada em outro `externalOrderId` ou payload |
 | `409` | `SERVICE_CLOSED` | `true` | Plataforma com recebimento de pedidos encerrado temporariamente |
 | `409` | `OUTSIDE_BUSINESS_HOURS` | `false` | Fora do horário de funcionamento configurado |
-| `422` | `UNROUTABLE_ADDRESS` | `false` | Endereço sem rota válida no serviço de mapas (Modo A) |
+| `422` | `UNROUTABLE_ADDRESS` | `false` | Destino sem confirmação ou sem rota válida no serviço de mapas (Modo A) |
 | `422` | `SERVICE_TYPE_UNAVAILABLE` | `false` | `serviceTypeId` ausente (sem padrão na chave) ou modalidade inativa/inexistente |
 | `422` | `PRICING_NOT_CONFIGURED` | `false` | Tabela de preços, região ou configuração tarifária não ativa para a empresa |
 | `422` | `RETURN_NOT_SUPPORTED` | `false` | A tabela efetiva da empresa para a modalidade está sem tarifa de retorno, inclusive se `requiresReturn: false` |

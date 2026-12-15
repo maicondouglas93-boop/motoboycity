@@ -10,7 +10,7 @@ info:
     - Envie `Authorization: Bearer <apiKey>` **ou** `X-API-Key: <apiKey>` exclusivamente a partir do servidor do sistema parceiro (nunca em frontend/navegador).
     - Se o cabeçalho `Authorization` estiver presente na requisição e **não** seguir o formato `Bearer <token>`,
       a requisição será rejeitada imediatamente com `401 UNAUTHORIZED`, **sem fallback** para `X-API-Key`.
-    - Escopos aplicados por rota: `deliveries:read` (`/partner/v1/me` e consultas/listagem), `deliveries:create` (`POST /partner/v1/deliveries`) e `deliveries:cancel` (`POST /partner/v1/deliveries/{id}/cancel`).
+    - Escopos aplicados por rota: `deliveries:read` (`/partner/v1/me` e consultas/listagem), `deliveries:create` (`POST /partner/v1/deliveries`), `deliveries:cancel` (`POST /partner/v1/deliveries/{id}/cancel`) e `quotes:read` (`POST /partner/v1/quotes`).
 
     **Modos de criação, idempotência e isolamento:**
     - **Modo A (`destinationKnownAtCreation: true`):** exige `dropoffAddress` textual completo; rejeita coordenadas `lat`/`lng` e calcula distância/valor via servidor.
@@ -96,6 +96,49 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailableError'
 
+  /partner/v1/quotes:
+    post:
+      tags: [Entregas]
+      summary: Cotar o custo de uma corrida no Modo A
+      description: |
+        Confirma o endereço, calcula distância e informa o custo da corrida para a empresa. Exige `quotes:read`.
+        A cotação tem validade de 15 minutos, sem criar ou despachar uma entrega.
+        Para confirmar, envie o `quoteToken` na criação com o mesmo `externalOrderId`, `dropoffAddress`,
+        `requiresReturn`, `scheduledAt` (quando informado) e o `serviceTypeId` retornado na cotação.
+      operationId: quotePartnerDelivery
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuotePartnerDeliveryRequest'
+      responses:
+        '200':
+          description: Cotação válida até `expiresAt`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerDeliveryQuote'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/CreateConflictError'
+        '422':
+          $ref: '#/components/responses/UnprocessableCreateError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableCreateError'
+
   /partner/v1/deliveries:
     post:
       tags: [Entregas]
@@ -109,6 +152,8 @@ paths:
         **Regras importantes:**
         - **Nunca** envie coordenadas (`lat`/`lng`); qualquer propriedade extra é rejeitada com `400 VALIDATION_ERROR`.
         - Nos dois modos, a tabela de preço efetiva da empresa para a modalidade deve ter taxa de retorno configurada, inclusive com `requiresReturn: false`. Sem essa configuração a criação retorna `422 RETURN_NOT_SUPPORTED`.
+        - No Modo A, o cálculo usa o ponto confirmado do endereço. Destino sem confirmação ou sem rota retorna `422 UNROUTABLE_ADDRESS` antes da cotação e da criação. O ERP pode corrigir o endereço e repetir a solicitação com os mesmos identificadores após esse `422`.
+        - No Modo A, envie `quoteToken` opcional para confirmar a cotação pelo preço retornado. A primeira criação rejeita tokens vencidos (`QUOTE_EXPIRED`), inválidos ou incompatíveis com o pedido (`INVALID_QUOTE`). Uma alteração no endereço principal de coleta exige nova cotação (`QUOTE_PICKUP_CHANGED`). O replay de uma criação confirmada continua disponível após a validade.
         - Quando `requiresReturn: true`, o campo `totalValue` **já inclui** `returnValue` e eventual taxa adicional (`surchargeValue`).
         - Repetições idênticas retornam o mesmo ID com `200 OK` e `X-Idempotency-Replayed: true`, inclusive depois de `scheduledAt`. Somente a primeira criação exige horário futuro.
         - Payload divergente para o mesmo `externalOrderId` (inclusive após cancelamento) ou reutilização de `Idempotency-Key` com outro pedido retorna `409`.
@@ -1017,6 +1062,61 @@ components:
           type: string
           maxLength: 300
 
+    QuotePartnerDeliveryRequest:
+      type: object
+      additionalProperties: false
+      required: [externalOrderId, dropoffAddress]
+      properties:
+        externalOrderId:
+          type: string
+          minLength: 1
+          maxLength: 100
+        serviceTypeId:
+          type: string
+          format: uuid
+        destinationKnownAtCreation:
+          type: boolean
+          const: true
+        dropoffAddress:
+          $ref: '#/components/schemas/PartnerAddressInput'
+        requiresReturn:
+          type: boolean
+          default: false
+        scheduledAt:
+          type: string
+          format: date-time
+
+    PartnerDeliveryQuote:
+      type: object
+      additionalProperties: false
+      required: [quoteToken, expiresAt, externalOrderId, serviceTypeId, currency, distanceKm, totalValue, returnValue, surchargeLabel, surchargeValue]
+      properties:
+        quoteToken:
+          type: string
+          description: Token opaco a ser reenviado na criação da entrega.
+        expiresAt:
+          type: string
+          format: date-time
+        externalOrderId:
+          type: string
+        serviceTypeId:
+          type: string
+          format: uuid
+        currency:
+          type: string
+          const: BRL
+        distanceKm:
+          type: number
+        totalValue:
+          type: number
+          description: Custo total para a empresa, incluindo retorno e taxa adicional quando aplicáveis.
+        returnValue:
+          type: [number, 'null']
+        surchargeLabel:
+          type: [string, 'null']
+        surchargeValue:
+          type: [number, 'null']
+
     CreatePartnerDeliveryModeA:
       type: object
       additionalProperties: false
@@ -1033,6 +1133,11 @@ components:
           type: boolean
           const: true
           default: true
+        quoteToken:
+          type: string
+          maxLength: 4096
+          pattern: '^q1\.[A-Za-z0-9_-]+$'
+          description: Token opcional para confirmar o preço de uma cotação vigente.
         dropoffAddress:
           $ref: '#/components/schemas/PartnerAddressInput'
         recipientName:
@@ -1545,7 +1650,7 @@ components:
               retryable: false
               requestId: 9e8f7a6b-5566-4778-899a-bbccddeeff00
     UnprocessableCreateError:
-      description: Regra operacional impede criação (`SERVICE_TYPE_UNAVAILABLE`, `RETURN_NOT_SUPPORTED`, `PRICING_NOT_CONFIGURED`, `PICKUP_ADDRESS_NOT_CONFIGURED`, `DISPATCH_NOT_CONFIGURED`, `UNROUTABLE_ADDRESS`, `UNPROCESSABLE_ENTITY`).
+      description: Regra operacional impede cotação ou criação (`SERVICE_TYPE_UNAVAILABLE`, `RETURN_NOT_SUPPORTED`, `PRICING_NOT_CONFIGURED`, `PICKUP_ADDRESS_NOT_CONFIGURED`, `DISPATCH_NOT_CONFIGURED`, `UNROUTABLE_ADDRESS`, `INVALID_QUOTE`, `QUOTE_EXPIRED`, `QUOTE_PICKUP_CHANGED`, `UNPROCESSABLE_ENTITY`).
       headers:
         X-Request-Id:
           $ref: '#/components/headers/XRequestId'

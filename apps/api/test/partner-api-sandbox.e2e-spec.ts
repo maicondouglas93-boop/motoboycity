@@ -848,6 +848,151 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
     }
   });
 
+  it('cota o Modo A sem criar corrida e confirma pelo preço reservado após mudar a tarifa', async () => {
+    const server = app.getHttpServer();
+    const payload = {
+      externalOrderId: `SBX-QUOTE-${uniqueSuffix}`,
+      dropoffAddress: makeAddress(35),
+      requiresReturn: true,
+    };
+    const geocodeSpy = jest
+      .spyOn(googleMapsService, 'geocode')
+      .mockResolvedValue({ lat: -23.565, lng: -46.652 });
+    const distanceSpy = jest.spyOn(googleMapsService, 'getDistance').mockResolvedValue({
+      distanceKm: 5,
+      durationMinutes: 14,
+    });
+    const table = await prisma.pricingTable.findFirstOrThrow({
+      where: { regionId, serviceTypeId, companyId: null, active: true },
+    });
+
+    try {
+      await request(server)
+        .post('/partner/v1/quotes')
+        .set('Authorization', `Bearer ${readOnlyKey}`)
+        .send(payload)
+        .expect(403);
+      const quoted = await request(server)
+        .post('/partner/v1/quotes')
+        .set('Authorization', `Bearer ${quotesOnlyKey}`)
+        .send(payload)
+        .expect('Cache-Control', 'no-store')
+        .expect(200);
+      expect(quoted.body).toMatchObject({
+        externalOrderId: payload.externalOrderId,
+        serviceTypeId,
+        currency: 'BRL',
+        distanceKm: 5,
+        totalValue: 19,
+        returnValue: 5,
+      });
+      assertSanitizedPayload(quoted.body, [quotesOnlyKey, '-23.565', '-46.652']);
+      expect(Date.parse(quoted.body.expiresAt) - Date.now()).toBeGreaterThan(14 * 60 * 1000);
+      expect(
+        await prisma.delivery.count({
+          where: { companyId: companyAId, externalOrderNumber: payload.externalOrderId },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.partnerDeliveryLink.count({
+          where: { companyId: companyAId, externalOrderId: payload.externalOrderId },
+        }),
+      ).toBe(0);
+
+      const confirm = (key: string, body: object) =>
+        request(server)
+          .post('/partner/v1/deliveries')
+          .set('Authorization', `Bearer ${key}`)
+          .set('Idempotency-Key', payload.externalOrderId)
+          .send(body);
+      const body = { ...payload, serviceTypeId, quoteToken: quoted.body.quoteToken as string };
+      await confirm(quotesOnlyKey, body).expect(403);
+      for (const key of [companyBKey, outroSystemKey]) {
+        const rejected = await confirm(key, body).expect(422);
+        expect(rejected.body.error.code).toBe('INVALID_QUOTE');
+      }
+      const changed = await confirm(sandboxKey, { ...body, requiresReturn: false }).expect(422);
+      expect(changed.body.error.code).toBe('INVALID_QUOTE');
+      const tamperedToken = body.quoteToken.replace(
+        /^q1\.(.)/,
+        (_, first: string) => `q1.${first === 'A' ? 'B' : 'A'}`,
+      );
+      const tampered = await confirm(sandboxKey, { ...body, quoteToken: tamperedToken }).expect(
+        422,
+      );
+      expect(tampered.body.error.code).toBe('INVALID_QUOTE');
+
+      await prisma.pricingTable.update({
+        where: { id: table.id },
+        data: { baseFee: 50, returnFee: 8 },
+      });
+      const created = await confirm(sandboxKey, body).expect(201);
+      expect(created.body).toMatchObject({ totalValue: 19, returnValue: 5, distanceKm: 5 });
+      const saved = await prisma.delivery.findUniqueOrThrow({ where: { id: created.body.id } });
+      expect(Number(saved.totalValue)).toBe(19);
+      expect(Number(saved.driverValue) + Number(saved.platformValue)).toBe(19);
+      expect(geocodeSpy).toHaveBeenCalledTimes(1);
+      expect(distanceSpy).toHaveBeenCalledTimes(1);
+
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(quoted.body.expiresAt));
+      try {
+        const replay = await confirm(sandboxKey, body)
+          .expect('X-Idempotency-Replayed', 'true')
+          .expect(200);
+        expect(replay.body.id).toBe(created.body.id);
+      } finally {
+        clock.mockRestore();
+      }
+    } finally {
+      await prisma.pricingTable.update({
+        where: { id: table.id },
+        data: { baseFee: table.baseFee, returnFee: table.returnFee },
+      });
+      distanceSpy.mockRestore();
+      geocodeSpy.mockRestore();
+    }
+  });
+
+  it('rejeita uma cotação vencida antes da primeira criação', async () => {
+    const server = app.getHttpServer();
+    const payload = {
+      externalOrderId: `SBX-QUOTE-EXP-${uniqueSuffix}`,
+      dropoffAddress: makeAddress(36),
+    };
+    const geocodeSpy = jest
+      .spyOn(googleMapsService, 'geocode')
+      .mockResolvedValue({ lat: -23.565, lng: -46.652 });
+    const distanceSpy = jest
+      .spyOn(googleMapsService, 'getDistance')
+      .mockResolvedValue({ distanceKm: 4, durationMinutes: 12 });
+    try {
+      const quoted = await request(server)
+        .post('/partner/v1/quotes')
+        .set('Authorization', `Bearer ${quotesOnlyKey}`)
+        .send(payload)
+        .expect(200);
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(quoted.body.expiresAt));
+      try {
+        const rejected = await request(server)
+          .post('/partner/v1/deliveries')
+          .set('Authorization', `Bearer ${sandboxKey}`)
+          .send({ ...payload, serviceTypeId, quoteToken: quoted.body.quoteToken })
+          .expect(422);
+        expect(rejected.body.error).toMatchObject({ code: 'QUOTE_EXPIRED', retryable: false });
+      } finally {
+        clock.mockRestore();
+      }
+      expect(
+        await prisma.partnerDeliveryLink.count({
+          where: { companyId: companyAId, externalOrderId: payload.externalOrderId },
+        }),
+      ).toBe(0);
+    } finally {
+      distanceSpy.mockRestore();
+      geocodeSpy.mockRestore();
+    }
+  });
+
   it('5. garante idempotência, rejeita conflitos (409) e converge em requisições concorrentes', async () => {
     const server = app.getHttpServer();
     const extId = `SBX-IDEM-${uniqueSuffix}`;
