@@ -35,6 +35,14 @@ Cada loja pode imprimir automaticamente os pedidos de `store_orders` (pela pági
 - **Painel (`apps/company-web`):** tela `/loja/impressao` (status online/offline, configuração de gatilho/vias/corte/bip, geração de chave exibida uma única vez, revogação e histórico com reimpressão) e botão rápido **Imprimir na impressora** em `/loja/vendas` quando há agente pareado.
 - **Programa Windows (`desktop/print-agent`):** aplicativo Electron de bandeja isolado do workspace PNPM (para não impactar builds do Render/Vercel), com gerador ESC/POS CP850 para 80 mm (48 colunas), envio direto via `winspool.drv` RAW (`koffi`), envio direto TCP/IP porta 9100, fallback silencioso via driver Windows, armazenamento da chave com Windows DPAPI (`safeStorage`), inicialização com o Windows e instalador NSIS (`MOTOboyCity-Impressao-Setup-1.0.0.exe`). Runbook em `docs/runbooks/store-auto-printing.md`.
 
+### Dashboard analítico da loja online
+
+Painel comercial e operacional exclusivo da loja online em `/loja/dashboard` (nova rota padrão ao abrir `/loja`, aberta sem senha adicional para membros autenticados da empresa), complementar a `/relatorios/*` (que mede logística/corridas `Delivery`).
+
+- **Índice aditivo (`20261217140000_store_orders_company_created_at_idx`):** `store_orders_companyId_createdAt_idx` em `store_orders(companyId, createdAt)` para leitura eficiente de janelas de até 366 dias.
+- **Backend (`apps/api/src/company/store-dashboard/`):** `GET /company/store/dashboard` e `GET /company/store/dashboard/export` (`JwtAuthGuard` + `CompanyOnlyGuard`), agregando em centavos inteiros e no fuso `America/Sao_Paulo` com comparativo justo contra o período anterior equivalente: pulso ao vivo (`liveNow`), 6 KPIs executivos, série temporal (`HOUR`/`DAY`/`WEEK`), demanda por dia da semana × turno, curva ABC de produtos/itens sem venda/categorias/adicionais, cupons/promoções, formas de pagamento, modalidade/agendamento, principais bairros, tempos reais da cozinha (mediana `P50`, média e `% no prazo` via `StoreOrder.history`), top clientes e exportação CSV UTF-8 BOM sanitizada contra formula injection.
+- **Painel (`apps/company-web`):** `/loja/dashboard` + `loading.tsx`, com filtros de período/canal/modalidade na URL, gráficos SVG responsivos aderentes a `docs/design-system.md` e orientação direta para cadastro quando o cardápio ainda está vazio.
+
 ### Impressão operacional da empresa
 
 `/pedidos/[id]/imprimir` fica no grupo `(print)` do Company Web, com `AuthGate`,

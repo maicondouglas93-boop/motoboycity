@@ -20,6 +20,7 @@ import {
   createCompanyStoreOperationApi,
   createCompanyStoreOrdersApi,
   createCompanyStorePrintingApi,
+  createCompanyStoreDashboardApi,
   createCompanyStoreSettingsApi,
   createPublicStoreApi,
   createPublicStoreOrdersApi,
@@ -56,6 +57,7 @@ export const companyStoreSettingsApi = createCompanyStoreSettingsApi({ baseUrl: 
 export const companyStoreOperationApi = createCompanyStoreOperationApi({ baseUrl: apiBaseUrl });
 export const companyStoreOrdersApi = createCompanyStoreOrdersApi({ baseUrl: apiBaseUrl });
 export const companyStorePrintingApi = createCompanyStorePrintingApi({ baseUrl: apiBaseUrl });
+export const companyStoreDashboardApi = createCompanyStoreDashboardApi({ baseUrl: apiBaseUrl });
 export const publicStoreApi = createPublicStoreApi({ baseUrl: apiBaseUrl });
 export const publicStoreOrdersApi = createPublicStoreOrdersApi({ baseUrl: apiBaseUrl });
 export const webPushApi = createWebPushApi({ baseUrl: apiBaseUrl });

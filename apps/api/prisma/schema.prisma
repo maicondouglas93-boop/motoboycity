@@ -2511,6 +2511,7 @@ model StoreOrder {
   updatedAt DateTime @updatedAt
 
   @@unique([companyId, number])
+  @@index([companyId, createdAt])
   @@index([companyId, stage])
   @@index([companyId, customerAuthId, createdAt])
   @@index([stage, acceptDeadline])

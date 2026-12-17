@@ -18480,3 +18480,12 @@ Nenhuma alteração em produção, deploy, migration, commit ou push realizada n
 - **Painel da empresa:** nova rota `/loja/impressao`, item no menu lateral de `Loja` e botão rápido **Imprimir na impressora** em `/loja/vendas`.
 - **Programa Windows:** `desktop/print-agent/` (fora do `pnpm-workspace.yaml`), com ESC/POS CP850 80 mm, envio direto `winspool.drv` (`koffi`), TCP/IP porta 9100, fallback silencioso via driver Windows, DPAPI e instalador NSIS `MOTOboyCity-Impressao-Setup-1.0.0.exe` (apontando para `https://motoboycity-api.onrender.com`). Runbook em `docs/runbooks/store-auto-printing.md`.
 - **Validações na base limpa da `main`:** migration testada em PostgreSQL descartável (`prisma migrate deploy` + `prisma migrate diff --exit-code` = 0), `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, builds e testes da API, do Company Web e do `desktop/print-agent`. Ensaio físico em impressora térmica real pendente no primeiro caixa.
+
+
+## 2026-12-17 — Dashboard profissional da loja online (`/loja/dashboard`)
+
+- Publicação autorizada em `main` do dashboard comercial e operacional da loja online (Fases 1 a 3), acessível diretamente ao entrar em `/loja` (sem proteção adicional por senha) e como primeiro item do menu `Minha loja`.
+- **Banco e contratos:** migration aditiva `apps/api/prisma/migrations/20261217140000_store_orders_company_created_at_idx/migration.sql`, `packages/types/src/store-dashboard.ts`, `packages/validation/src/company/store-dashboard.schema.ts` e `packages/api-client/src/company-store-dashboard.ts`.
+- **Backend (`apps/api/src/company/store-dashboard/`):** `GET /company/store/dashboard` e `GET /company/store/dashboard/export` (CSV UTF-8 BOM sanitizado), cobrindo pulso ao vivo, 6 KPIs com comparativo de período anterior no fuso `America/Sao_Paulo`, série temporal (`HOUR`/`DAY`/`WEEK`), matriz dia × turno, curva ABC + itens sem venda + categorias + adicionais, cupons/promoções, pagamentos/troco, entrega/retirada/agenda, principais bairros, tempos de cozinha (`P50`/média/`% no prazo`) e top clientes.
+- **Painel (`apps/company-web`):** `/loja/dashboard` + `loading.tsx`, componentes em `src/components/loja/dashboard/*`, menu atualizado em `loja/layout.tsx` e redirecionamento de `/loja` em `loja/page.tsx`.
+- **Validações na base limpa da `main`:** `pnpm install --frozen-lockfile`, migration em PostgreSQL descartável (80/80 + `migrate diff --exit-code` = 0), `pnpm typecheck`, `pnpm lint`, builds e testes da API e do Company Web aprovados.

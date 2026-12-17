@@ -72,6 +72,14 @@ validação:
 Não marque item como concluído sem evidência de código e teste. Não registre
 secrets nem conteúdo de `.env` em nenhum dos três.
 
+## Publicado — dashboard profissional da loja online (`/loja/dashboard`)
+
+Publicação autorizada em **2026-12-17** na `main` (Render aplica a migration aditiva de índice automaticamente no build):
+
+- **Migration aditiva:** `apps/api/prisma/migrations/20261217140000_store_orders_company_created_at_idx/migration.sql` (`CREATE INDEX store_orders_companyId_createdAt_idx`), validada em PostgreSQL descartável local com `prisma migrate deploy` (80 migrations) e `prisma migrate diff --exit-code` = 0.
+- **API (`apps/api/src/company/store-dashboard/`):** `GET /company/store/dashboard` e `GET /company/store/dashboard/export` (CSV UTF-8 BOM para diário, produtos e pedidos), com agregação em centavos no fuso `America/Sao_Paulo`, comparativo justo do período anterior, filtros de período/canal/modalidade, pulso ao vivo, tempos de cozinha (`P50`/média/`% no prazo`), curva ABC, adicionais, cupons, promoções, pagamentos, bairros e top clientes.
+- **Painel (`apps/company-web`):** `/loja/dashboard` (+ `loading.tsx`), primeiro item do menu `Minha loja` e redirecionamento padrão de `/loja` (sem senha adicional, com atalho para `/loja/produtos/novo` quando o cardápio estiver vazio).
+
 ## Publicado — impressão automática da loja online (`MOTOboyCity Impressão`)
 
 Publicação autorizada em **2026-12-17** na `main` (Render aplica a migration aditiva automaticamente no build; ensaio físico em bobina térmica real pendente no primeiro caixa):

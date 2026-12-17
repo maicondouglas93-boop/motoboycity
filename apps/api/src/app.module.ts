@@ -23,6 +23,7 @@ import { StoreCatalogModule } from './company/store-catalog/store-catalog.module
 import { StoreMarketingModule } from './company/store-marketing/store-marketing.module';
 import { StoreOperationModule } from './company/store-operation/store-operation.module';
 import { StoreOrdersModule } from './company/store-orders/store-orders.module';
+import { StoreDashboardModule } from './company/store-dashboard/store-dashboard.module';
 import { StorePrintingModule } from './company/store-printing/store-printing.module';
 import { StoreSettingsModule } from './company/store-settings/store-settings.module';
 import { DeliveriesModule } from './deliveries/deliveries.module';
@@ -102,6 +103,7 @@ import { PartnerApiModule } from './partner-api/partner-api.module';
     StoreSettingsModule,
     StoreOperationModule,
     StoreOrdersModule,
+    StoreDashboardModule,
     StorePrintingModule,
     DispatchModule,
     DriverPresenceModule,

@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import {
   Bell,
   Clock,
+  LayoutDashboard,
   Megaphone,
   Package,
   Printer,
@@ -30,6 +31,7 @@ import { ControleDoStatus } from '@/components/loja/controle-do-status';
  * ruim não pode depender de achar a tela certa primeiro.
  */
 const ITENS = [
+  { href: '/loja/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/loja/vendas', label: 'Vendas', icon: ShoppingCart },
   { href: '/loja/produtos', label: 'Produtos', icon: Package },
   { href: '/loja/marketing', label: 'Marketing', icon: Megaphone },
