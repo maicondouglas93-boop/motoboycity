@@ -12,6 +12,7 @@ import {
 } from '@motoboycity/validation';
 import type { User } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { WebPushService } from '../../web-push/web-push.service';
 import { StoreOperationService } from '../store-operation/store-operation.service';
 
@@ -50,6 +51,7 @@ export class StoreOrderNotificationsService {
     private readonly prisma: PrismaService,
     private readonly operacao: StoreOperationService,
     private readonly webPush: WebPushService,
+    private readonly realtime: RealtimeGateway,
   ) {}
 
   /** O painel deste aparelho passa a receber os avisos da loja. */
@@ -105,6 +107,7 @@ export class StoreOrderNotificationsService {
 
   /** O pedido acabou de chegar: a loja fica sabendo, e o cliente recebe o "recebido". */
   async pedidoNovo(companyId: string, pedido: PedidoDaLoja): Promise<void> {
+    this.avisarProgramaImpressao(companyId, pedido);
     await this.semDerrubar(async () => {
       await this.avisarLoja(companyId, pedido.janela ? 'PEDIDO_AGENDADO' : 'NOVO_PEDIDO', pedido);
       await this.avisarCliente(companyId, pedido);
@@ -117,6 +120,9 @@ export class StoreOrderNotificationsService {
    */
   async etapaMudou(companyId: string, antes: PedidoDaLoja, depois: PedidoDaLoja): Promise<void> {
     if (antes.etapa === depois.etapa) return;
+    if (antes.etapa === 'AGUARDANDO_PAGAMENTO') {
+      this.avisarProgramaImpressao(companyId, depois);
+    }
     await this.semDerrubar(async () => {
       if (antes.etapa === 'AGUARDANDO_PAGAMENTO') {
         // Pago, o pedido chega à loja agora. Vencido sem pagar, ela nunca o viu:
@@ -136,6 +142,16 @@ export class StoreOrderNotificationsService {
       }
       await this.avisarCliente(companyId, depois);
     });
+  }
+
+  private avisarProgramaImpressao(companyId: string, pedido: PedidoDaLoja): void {
+    if (pedido.etapa === 'AGUARDANDO_PAGAMENTO' || pedido.etapa === 'CANCELADO') return;
+
+    try {
+      this.realtime.emitStoreOrderArrival(companyId, pedido.id);
+    } catch {
+      this.logger.warn('Aviso de chegada ao programa de impressão não enviado.');
+    }
   }
 
   private async avisarLoja(

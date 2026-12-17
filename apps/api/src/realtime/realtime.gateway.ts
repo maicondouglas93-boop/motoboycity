@@ -199,6 +199,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.server?.to(this.storePrintRoom(companyId)).emit('store-print:job', job);
   }
 
+  emitStoreOrderArrival(companyId: string, orderId: string): void {
+    this.server?.to(this.storePrintRoom(companyId)).emit('store-print:order-arrived', orderId);
+  }
+
   private disconnectClient(client: Socket): void {
     this.forgetSocket(client.id);
     client.disconnect(true);

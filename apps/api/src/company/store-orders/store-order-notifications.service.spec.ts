@@ -1,6 +1,7 @@
 import { Test, type TestingModule } from '@nestjs/testing';
 import type { PedidoDaLoja } from '@motoboycity/types';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { WebPushService } from '../../web-push/web-push.service';
 import {
   OPERACAO_INICIAL,
@@ -54,11 +55,13 @@ function pedido(mudancas: Partial<PedidoDaLoja> = {}): PedidoDaLoja {
 describe('StoreOrderNotificationsService', () => {
   let service: StoreOrderNotificationsService;
   let webPush: { disponivel: jest.Mock; enviar: jest.Mock };
+  let emitStoreOrderArrival: jest.Mock;
   let operacao: typeof OPERACAO_INICIAL;
 
   beforeEach(async () => {
     operacao = structuredClone(OPERACAO_INICIAL);
     webPush = { disponivel: jest.fn().mockReturnValue(true), enviar: jest.fn() };
+    emitStoreOrderArrival = jest.fn();
     const prisma = {
       webPushSubscription: {
         findMany: jest
@@ -77,6 +80,7 @@ describe('StoreOrderNotificationsService', () => {
         StoreOrderNotificationsService,
         { provide: PrismaService, useValue: prisma },
         { provide: WebPushService, useValue: webPush },
+        { provide: RealtimeGateway, useValue: { emitStoreOrderArrival } },
         {
           provide: StoreOperationService,
           useValue: { operacaoDaEmpresa: jest.fn().mockImplementation(() => operacao) },
@@ -140,9 +144,34 @@ describe('StoreOrderNotificationsService', () => {
     expect(webPush.enviar).not.toHaveBeenCalled();
   });
 
-  it('sem as chaves, nada é consultado nem enviado', async () => {
+  it('avisa o programa de impressão mesmo sem Web Push', async () => {
     webPush.disponivel.mockReturnValue(false);
     await service.pedidoNovo(EMPRESA, pedido());
     expect(webPush.enviar).not.toHaveBeenCalled();
+    expect(emitStoreOrderArrival).toHaveBeenCalledTimes(1);
+    expect(emitStoreOrderArrival).toHaveBeenCalledWith(EMPRESA, 'pedido-1');
+  });
+
+  it('emite chegada do Pix online só na confirmação e não repete no aceite', async () => {
+    const aguardando = pedido({ etapa: 'AGUARDANDO_PAGAMENTO' });
+    const recebido = pedido();
+    await service.pedidoNovo(EMPRESA, aguardando);
+    await service.etapaMudou(EMPRESA, aguardando, pedido({ etapa: 'CANCELADO' }));
+    expect(emitStoreOrderArrival).not.toHaveBeenCalled();
+
+    await service.etapaMudou(EMPRESA, aguardando, recebido);
+    await service.etapaMudou(EMPRESA, recebido, pedido({ etapa: 'ACEITO' }));
+    expect(emitStoreOrderArrival).toHaveBeenCalledTimes(1);
+    expect(emitStoreOrderArrival).toHaveBeenCalledWith(EMPRESA, recebido.id);
+  });
+
+  it('mantém avisos existentes quando o envio em tempo real falha', async () => {
+    emitStoreOrderArrival.mockImplementation(() => {
+      throw new Error('socket indisponível');
+    });
+
+    await service.pedidoNovo(EMPRESA, pedido());
+
+    expect(webPush.enviar).toHaveBeenCalledTimes(2);
   });
 });

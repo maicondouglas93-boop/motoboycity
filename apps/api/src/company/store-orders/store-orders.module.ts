@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { registerManagedQueue } from '../../queue/queue.module';
 import { DeliveriesModule } from '../../deliveries/deliveries.module';
+import { RealtimeModule } from '../../realtime/realtime.module';
 import { WebPushModule } from '../../web-push/web-push.module';
 import { StoreAsaasModule } from '../store-asaas/store-asaas.module';
 import { StoreCatalogModule } from '../store-catalog/store-catalog.module';
@@ -24,6 +25,7 @@ import { StoreOrdersService } from './store-orders.service';
     StoreOperationModule,
     StorePrintingModule,
     DeliveriesModule,
+    RealtimeModule,
     WebPushModule,
     StoreAsaasModule,
     registerManagedQueue(STORE_ORDERS_QUEUE),

@@ -97,6 +97,14 @@ describe('RealtimeGateway', () => {
     };
   });
 
+  it('envia somente o ID do pedido à sala de impressão da empresa', () => {
+    gateway.emitStoreOrderArrival('company-9', 'order-42');
+
+    expect(serverTo).toHaveBeenCalledTimes(1);
+    expect(serverTo).toHaveBeenCalledWith('store-print:company-9');
+    expect(serverEmit).toHaveBeenCalledWith('store-print:order-arrived', 'order-42');
+  });
+
   describe('handleConnection', () => {
     it('desconecta quando não há token', async () => {
       const socket = mockSocket('s1');
