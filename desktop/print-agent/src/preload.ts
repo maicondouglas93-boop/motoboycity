@@ -18,6 +18,7 @@ export interface PrintAgentBridge {
     error?: string;
   }>;
   testPrint(config?: AgentLocalConfig): Promise<{ ok: boolean; error?: string }>;
+  testSound(): Promise<{ ok: boolean }>;
   togglePause(): Promise<{ paused: boolean }>;
   syncNow(): Promise<{ ok: true }>;
   onStatus(listener: (status: AgentStatusSnapshot) => void): () => void;
@@ -32,6 +33,7 @@ const bridge: PrintAgentBridge = {
   saveConfig: (config) => ipcRenderer.invoke('print-agent:save-config', config),
   testConnection: (params) => ipcRenderer.invoke('print-agent:test-connection', params),
   testPrint: (config) => ipcRenderer.invoke('print-agent:test-print', config),
+  testSound: () => ipcRenderer.invoke('print-agent:test-sound'),
   togglePause: () => ipcRenderer.invoke('print-agent:toggle-pause'),
   syncNow: () => ipcRenderer.invoke('print-agent:sync-now'),
   onStatus: (listener) => {

@@ -20,6 +20,7 @@
     "@types/node": "^22.10.0",
     "electron": "^35.1.5",
     "electron-builder": "^26.0.12",
+    "socket.io": "^4.8.4",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"
   },

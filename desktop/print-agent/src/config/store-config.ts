@@ -18,6 +18,7 @@ interface PersistedConfigFile {
   networkPort: number;
   autoStart: boolean;
   paused: boolean;
+  orderSoundEnabled: boolean;
 }
 
 export const DEFAULT_LOCAL_CONFIG: AgentLocalConfig = {
@@ -29,6 +30,7 @@ export const DEFAULT_LOCAL_CONFIG: AgentLocalConfig = {
   networkPort: 9100,
   autoStart: true,
   paused: false,
+  orderSoundEnabled: true,
 };
 
 export class LocalConfigStore {
@@ -75,6 +77,10 @@ export class LocalConfigStore {
           typeof raw.networkPort === 'number' && raw.networkPort > 0 ? raw.networkPort : 9100,
         autoStart: typeof raw.autoStart === 'boolean' ? raw.autoStart : true,
         paused: typeof raw.paused === 'boolean' ? raw.paused : false,
+        orderSoundEnabled:
+          typeof raw.orderSoundEnabled === 'boolean'
+            ? raw.orderSoundEnabled
+            : DEFAULT_LOCAL_CONFIG.orderSoundEnabled,
       };
     } catch {
       return { ...DEFAULT_LOCAL_CONFIG };
@@ -91,6 +97,7 @@ export class LocalConfigStore {
       networkPort: Number(config.networkPort) || 9100,
       autoStart: Boolean(config.autoStart),
       paused: Boolean(config.paused),
+      orderSoundEnabled: config.orderSoundEnabled,
     };
 
     const trimmedKey = config.agentKey.trim();

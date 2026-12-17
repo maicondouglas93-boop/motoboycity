@@ -20,6 +20,9 @@
     btnDiscoverNetwork: document.getElementById('btn-discover-network'),
     networkFeedback: document.getElementById('network-feedback'),
     autoStart: document.getElementById('auto-start'),
+    orderSoundEnabled: document.getElementById('order-sound-enabled'),
+    btnTestSound: document.getElementById('btn-test-sound'),
+    soundFeedback: document.getElementById('sound-feedback'),
     btnSync: document.getElementById('btn-sync'),
     btnPause: document.getElementById('btn-pause'),
     btnTestPrint: document.getElementById('btn-test-print'),
@@ -129,6 +132,7 @@
       networkPort: Number(els.networkPort.value) || 9100,
       autoStart: els.autoStart.checked,
       paused: currentPaused,
+      orderSoundEnabled: els.orderSoundEnabled.checked,
     };
   }
 
@@ -147,6 +151,7 @@
     els.networkHost.value = state.config.networkHost || '';
     els.networkPort.value = String(state.config.networkPort || 9100);
     els.autoStart.checked = Boolean(state.config.autoStart);
+    els.orderSoundEnabled.checked = state.config.orderSoundEnabled;
     currentPaused = Boolean(state.config.paused);
 
     renderPrinters(state.printers, state.config.printerName);
@@ -236,6 +241,23 @@
       setFeedback(els.saveFeedback, 'Comanda de teste enviada para a impressora.', 'ok');
     } else {
       setFeedback(els.saveFeedback, res.error || 'Falha ao imprimir teste.', 'err');
+    }
+  });
+
+  els.btnTestSound.addEventListener('click', async () => {
+    els.btnTestSound.disabled = true;
+    setFeedback(els.soundFeedback, 'Tocando dois bipes…', '');
+    try {
+      const result = await api.testSound();
+      if (result.ok) {
+        setFeedback(els.soundFeedback, 'Teste concluído.', 'ok');
+      } else {
+        setFeedback(els.soundFeedback, 'Falha ao tocar o som no Windows.', 'err');
+      }
+    } catch {
+      setFeedback(els.soundFeedback, 'Falha ao tocar o som no Windows.', 'err');
+    } finally {
+      els.btnTestSound.disabled = false;
     }
   });
 

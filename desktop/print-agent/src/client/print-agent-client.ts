@@ -17,7 +17,10 @@ export interface PrintAgentClientOptions {
   onStatus?: (snapshot: AgentStatusSnapshot) => void;
   onLog?: (entry: PrintLogEntry) => void;
   onOrderPrinted?: (orderNumber: number) => void;
+  playOrderSound?: () => Promise<void>;
 }
+
+const MAX_RECENT_ORDER_ARRIVALS = 1_000;
 
 class HttpStatusError extends Error {
   constructor(
@@ -46,6 +49,7 @@ export class PrintAgentClient {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private readonly queue: JobImpressaoParaAgente[] = [];
   private readonly knownJobIds = new Set<string>();
+  private readonly recentOrderArrivals = new Set<string>();
   private processing = false;
   private stopped = true;
 
@@ -85,6 +89,9 @@ export class PrintAgentClient {
 
   async start(config: AgentLocalConfig): Promise<void> {
     await this.stop();
+    if (this.config?.apiUrl !== config.apiUrl || this.config.agentKey !== config.agentKey) {
+      this.recentOrderArrivals.clear();
+    }
     this.config = { ...config };
     this.stopped = false;
 
@@ -110,6 +117,7 @@ export class PrintAgentClient {
         lastError: null,
       });
       this.log('warn', 'Impressão automática pausada pelo operador.');
+      if (config.orderSoundEnabled) this.connectSocket(apiUrl, agentKey);
       return;
     }
 
@@ -254,7 +262,11 @@ export class PrintAgentClient {
 
     socket.on('connect', () => {
       if (this.stopped) return;
-      this.updateStatus({ state: 'CONNECTED', socketConnected: true, lastError: null });
+      this.updateStatus({
+        state: this.config?.paused ? 'PAUSED' : 'CONNECTED',
+        socketConnected: true,
+        lastError: null,
+      });
       this.log('success', 'Conexão em tempo real (Socket.IO) estabelecida.');
       void this.pollPendingJobs();
     });
@@ -276,7 +288,26 @@ export class PrintAgentClient {
       this.enqueueJob(job);
     });
 
+    socket.on('store-print:order-arrived', (orderId: string) => {
+      if (this.stopped || this.socket !== socket || typeof orderId !== 'string' || !orderId) return;
+      this.notifyOrderArrival(orderId);
+    });
+
     this.socket = socket;
+  }
+
+  private notifyOrderArrival(orderId: string): void {
+    if (this.recentOrderArrivals.has(orderId)) return;
+    this.recentOrderArrivals.add(orderId);
+    if (this.recentOrderArrivals.size > MAX_RECENT_ORDER_ARRIVALS) {
+      const oldest = this.recentOrderArrivals.values().next();
+      if (!oldest.done) this.recentOrderArrivals.delete(oldest.value);
+    }
+
+    if (!this.config?.orderSoundEnabled) return;
+    void this.options.playOrderSound?.().catch(() => {
+      this.log('warn', 'Não foi possível tocar o aviso de novo pedido.');
+    });
   }
 
   private enqueueJob(job: JobImpressaoParaAgente): void {

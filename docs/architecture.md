@@ -26,6 +26,8 @@ Monorepo PNPM/Turborepo com quatro aplicações e três pacotes compartilhados.
 
 Cada loja pode imprimir automaticamente os pedidos de `store_orders` (pela página pública e pedidos avulsos lançados no painel) em sua própria impressora térmica 80 mm, mesmo com o navegador fechado.
 
+O programa Windows toca dois bipes quando recebe `store-print:order-arrived` na sala autenticada de impressão da empresa. O ID do pedido evita repetir o aviso. Comanda, teste remoto e fechamento de caixa continuam sendo recebidos como trabalhos de impressão.
+
 - **Banco (migration aditiva `20261217123000_store_auto_printing`):** tabelas `store_print_settings` (1:1 por empresa: `enabled`, `trigger` `AO_CHEGAR`|`AO_ACEITAR`, `copies` `1..3`, `autoCut`, `beepOnPrint`), `store_print_agents` (chave exclusiva `mbc_prt_<prefixo>_<segredo>` salva apenas em `keyPrefix` + hash `SHA-256`, `status`, telemetria `lastSeenAt`/`printerName`/`printerMode`/`appVersion`) e `store_print_jobs` (fila persistente por `companyId` com `@@unique([companyId, idempotencyKey])`, snapshot `PayloadComandaImpressao` em JSONB, `status` `PENDING`/`CLAIMED`/`PRINTED`/`FAILED`/`EXPIRED` e lease de 90 s para recuperação).
 - **Backend (`apps/api/src/company/store-printing/`):**
   - Painel da empresa (`JwtAuthGuard` + `CompanyOnlyGuard`): `GET /company/store/printing`, `PUT /company/store/printing/config`, `POST/DELETE /company/store/printing/agent/token` e `POST /company/store/orders/:id/print` (reimpressão/envio manual).

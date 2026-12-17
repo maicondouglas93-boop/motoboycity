@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
 import test from 'node:test';
+import { Server as SocketServer, type Socket } from 'socket.io';
 import { PrintAgentClient } from '../src/client/print-agent-client';
+import { DEFAULT_LOCAL_CONFIG } from '../src/config/store-config';
 import { PrinterDispatcher } from '../src/printers/printer-dispatcher';
 import type { AgentLocalConfig, JobImpressaoParaAgente } from '../src/types';
 
@@ -167,6 +170,7 @@ test('fluxo completo local: polling -> claim -> envio ESC/POS via TCP 9100 -> ac
     networkPort: printerPort,
     autoStart: false,
     paused: false,
+    orderSoundEnabled: true,
   };
 
   try {
@@ -298,6 +302,7 @@ test('imprime job remoto TEST sem storeOrderId via PrinterDispatcher', async () 
       networkPort: printerPort,
       autoStart: false,
       paused: false,
+      orderSoundEnabled: true,
     });
 
     await Promise.race([
@@ -315,5 +320,90 @@ test('imprime job remoto TEST sem storeOrderId via PrinterDispatcher', async () 
     await client.stop();
     await new Promise<void>((resolve) => apiServer.close(() => resolve()));
     await new Promise<void>((resolve) => tcpPrinter.close(() => resolve()));
+  }
+});
+
+test('aviso pela chegada, reimpressão silenciosa e som opcional', { timeout: 8_000 }, async () => {
+  const job = { ...makeJob(), trigger: 'MANUAL' as const };
+  let soundCount = 0;
+  let printedCount = 0;
+  let soundPlayed: () => void;
+  let orderPrinted: () => void;
+  const apiServer = http.createServer((req, res) => {
+    const identity = { storeName: 'Loja de teste', keyPrefix: 'test' };
+    const routes: Record<string, unknown> = {
+      '/print-agent/v1/me': identity,
+      '/print-agent/v1/heartbeat': { ok: true },
+      '/print-agent/v1/jobs/pending': [],
+      [`/print-agent/v1/jobs/${job.id}/claim`]: job,
+      [`/print-agent/v1/jobs/${job.id}/ack`]: { ...job, status: 'PRINTED' },
+    };
+    const result = routes[req.url ?? ''];
+    res.writeHead(result ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(result));
+  });
+  const io = new SocketServer(apiServer);
+  await new Promise<void>((resolve) => apiServer.listen(0, '127.0.0.1', resolve));
+  const { port } = apiServer.address() as net.AddressInfo;
+
+  const client = new PrintAgentClient({
+    appVersion: 'test',
+    dispatcher: new PrinterDispatcher({ printHtmlSilently: async () => undefined }),
+    playOrderSound: async () => {
+      soundCount += 1;
+      soundPlayed();
+    },
+    onOrderPrinted: () => {
+      printedCount += 1;
+      orderPrinted();
+    },
+  });
+  const config: AgentLocalConfig = {
+    ...DEFAULT_LOCAL_CONFIG,
+    apiUrl: `http://127.0.0.1:${port}`,
+    agentKey: 'print-test-key',
+    printerMode: 'WINDOWS_DRIVER',
+    printerName: 'Impressora sintética',
+  };
+
+  async function connect(next: AgentLocalConfig): Promise<Socket> {
+    const connected = once(io, 'connection');
+    await client.start(next);
+    const [socket] = (await connected) as [Socket];
+    assert.equal(socket.handshake.auth.printAgentKey, config.agentKey);
+    return socket;
+  }
+
+  try {
+    let socket = await connect({ ...config, paused: true });
+    const firstSound = new Promise<void>((resolve) => {
+      soundPlayed = resolve;
+    });
+    socket.emit('store-print:order-arrived', job.storeOrderId);
+    await firstSound;
+    assert.equal(client.getStatus().state, 'PAUSED');
+    assert.equal(printedCount, 0);
+
+    socket = await connect(config);
+    const firstReprint = new Promise<void>((resolve) => {
+      orderPrinted = resolve;
+    });
+    socket.emit('store-print:order-arrived', job.storeOrderId);
+    socket.emit('store-print:job', job);
+    await firstReprint;
+    assert.equal(soundCount, 1, 'o mesmo pedido e a reimpressão não tocam novamente');
+
+    socket = await connect({ ...config, orderSoundEnabled: false });
+    const secondReprint = new Promise<void>((resolve) => {
+      orderPrinted = resolve;
+    });
+    socket.emit('store-print:order-arrived', 'outro-pedido');
+    socket.emit('store-print:job', job);
+    await secondReprint;
+    assert.equal(printedCount, 2);
+    assert.equal(soundCount, 1, 'desligar o som preserva a impressão');
+  } finally {
+    await client.stop();
+    await io.close();
   }
 });

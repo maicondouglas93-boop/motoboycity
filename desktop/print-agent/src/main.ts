@@ -2,12 +2,14 @@ import path from 'node:path';
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, safeStorage, Tray } from 'electron';
 import { PrintAgentClient } from './client/print-agent-client';
 import { LocalConfigStore } from './config/store-config';
+import { createOrderSound } from './order-sound';
 import { PrinterDispatcher } from './printers/printer-dispatcher';
 import { discoverNetworkPrinters } from './printers/tcp-printer';
 import { listWindowsPrinters } from './printers/windows-raw-printer';
 import type { AgentLocalConfig, AgentStatusSnapshot, PrintLogEntry } from './types';
 
 const APP_VERSION = app.getVersion();
+const playOrderSound = createOrderSound();
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -270,6 +272,7 @@ function registerIpcHandlers(): void {
       networkPort: Number(next.networkPort) || 9100,
       autoStart: Boolean(next.autoStart),
       paused: Boolean(next.paused),
+      orderSoundEnabled: next.orderSoundEnabled === true,
     };
     configStore.save(currentConfig);
     applyAutoStart(currentConfig.autoStart);
@@ -315,6 +318,15 @@ function registerIpcHandlers(): void {
     return { paused: currentConfig.paused };
   });
 
+  ipcMain.handle('print-agent:test-sound', async () => {
+    try {
+      await playOrderSound();
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  });
+
   ipcMain.handle('print-agent:sync-now', async () => {
     await client.pollPendingJobs();
     await client.sendHeartbeat();
@@ -339,6 +351,7 @@ if (!gotSingleInstanceLock) {
     client = new PrintAgentClient({
       appVersion: APP_VERSION,
       dispatcher,
+      playOrderSound,
       onStatus: (snapshot: AgentStatusSnapshot) => {
         refreshTray(snapshot);
         mainWindow?.webContents.send('print-agent:status', snapshot);

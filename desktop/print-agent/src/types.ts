@@ -244,6 +244,7 @@ export interface AgentLocalConfig {
   networkPort: number;
   autoStart: boolean;
   paused: boolean;
+  orderSoundEnabled: boolean;
 }
 
 export interface PrintLogEntry {
