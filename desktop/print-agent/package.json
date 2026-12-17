@@ -1,0 +1,61 @@
+{
+  "name": "motoboycity-print-agent",
+  "version": "1.0.0",
+  "description": "MOTOboyCity Impressão — Programa Windows para impressão automática de pedidos da loja online em impressoras térmicas 80 mm.",
+  "main": "dist/main.js",
+  "private": true,
+  "scripts": {
+    "generate:icons": "node scripts/generate-icons.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.json && node scripts/copy-renderer.mjs",
+    "test": "node --import tsx --test test/*.test.ts",
+    "start": "npm run build && electron .",
+    "dist:win": "npm run generate:icons && npm run build && electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "koffi": "^2.10.2",
+    "socket.io-client": "^4.8.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  },
+  "build": {
+    "appId": "br.com.motoboycity.impressao",
+    "productName": "MOTOboyCity Impressão",
+    "copyright": "Copyright © MOTOboyCity",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "artifactName": "MOTOboyCity-Impressao-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MOTOboyCity Impressão",
+      "runAfterFinish": true,
+      "language": "1046"
+    }
+  }
+}

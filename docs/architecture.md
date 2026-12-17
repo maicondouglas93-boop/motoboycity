@@ -20,6 +20,20 @@ Monorepo PNPM/Turborepo com quatro aplicações e três pacotes compartilhados.
 | `packages/validation` | schemas Zod — a fronteira de entrada — e as regras da loja online que a página e a API aplicam iguais |
 | `packages/types` | formatos de resposta e payload |
 | `packages/api-client` | chamadas HTTP tipadas, usadas pelos três clientes |
+| `desktop/print-agent` | programa Windows de bandeja (**MOTOboyCity Impressão**, Electron + ESC/POS, fora do `pnpm-workspace.yaml`) para impressão automática da loja online |
+
+### Impressão automática da loja online
+
+Cada loja pode imprimir automaticamente os pedidos de `store_orders` (pela página pública e pedidos avulsos lançados no painel) em sua própria impressora térmica 80 mm, mesmo com o navegador fechado.
+
+- **Banco (migration aditiva `20261217123000_store_auto_printing`):** tabelas `store_print_settings` (1:1 por empresa: `enabled`, `trigger` `AO_CHEGAR`|`AO_ACEITAR`, `copies` `1..3`, `autoCut`, `beepOnPrint`), `store_print_agents` (chave exclusiva `mbc_prt_<prefixo>_<segredo>` salva apenas em `keyPrefix` + hash `SHA-256`, `status`, telemetria `lastSeenAt`/`printerName`/`printerMode`/`appVersion`) e `store_print_jobs` (fila persistente por `companyId` com `@@unique([companyId, idempotencyKey])`, snapshot `PayloadComandaImpressao` em JSONB, `status` `PENDING`/`CLAIMED`/`PRINTED`/`FAILED`/`EXPIRED` e lease de 90 s para recuperação).
+- **Backend (`apps/api/src/company/store-printing/`):**
+  - Painel da empresa (`JwtAuthGuard` + `CompanyOnlyGuard`): `GET /company/store/printing`, `PUT /company/store/printing/config`, `POST/DELETE /company/store/printing/agent/token` e `POST /company/store/orders/:id/print` (reimpressão/envio manual).
+  - Programa Windows (`StorePrintAgentGuard`, `X-Print-Agent-Key` ou `Bearer`): `GET /print-agent/v1/me`, `POST /print-agent/v1/heartbeat`, `GET /print-agent/v1/jobs/pending`, `POST /print-agent/v1/jobs/:id/claim`, `POST /print-agent/v1/jobs/:id/ack` e `POST /print-agent/v1/jobs/:id/fail`.
+  - **Tempo real (`RealtimeGateway`):** o programa conecta via Socket.IO enviando `printAgentKey` no handshake, entra apenas na sala `store-print:{companyId}` e recebe `store-print:job` instantaneamente; revogar ou rotacionar a chave derruba imediatamente o socket antigo.
+  - **Gatilhos em `StoreOrdersService`:** `registrarPedido` (checkout público e pedidos avulsos não-online) e `mudar` (confirmação de pagamento `AGUARDANDO_PAGAMENTO -> NOVO|ACEITO` e aceite `NOVO -> ACEITO`) chamam `enqueueAutomaticForOrder` de forma não-bloqueante; pedidos em `AGUARDANDO_PAGAMENTO` nunca imprimem e qualquer transição para `CANCELADO` expira jobs ainda `PENDING`.
+- **Painel (`apps/company-web`):** tela `/loja/impressao` (status online/offline, configuração de gatilho/vias/corte/bip, geração de chave exibida uma única vez, revogação e histórico com reimpressão) e botão rápido **Imprimir na impressora** em `/loja/vendas` quando há agente pareado.
+- **Programa Windows (`desktop/print-agent`):** aplicativo Electron de bandeja isolado do workspace PNPM (para não impactar builds do Render/Vercel), com gerador ESC/POS CP850 para 80 mm (48 colunas), envio direto via `winspool.drv` RAW (`koffi`), envio direto TCP/IP porta 9100, fallback silencioso via driver Windows, armazenamento da chave com Windows DPAPI (`safeStorage`), inicialização com o Windows e instalador NSIS (`MOTOboyCity-Impressao-Setup-1.0.0.exe`). Runbook em `docs/runbooks/store-auto-printing.md`.
 
 ### Impressão operacional da empresa
 

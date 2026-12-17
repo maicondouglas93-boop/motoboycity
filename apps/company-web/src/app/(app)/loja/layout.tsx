@@ -8,6 +8,7 @@ import {
   Clock,
   Megaphone,
   Package,
+  Printer,
   Settings,
   ShoppingBag,
   ShoppingCart,
@@ -35,6 +36,7 @@ const ITENS = [
   { href: '/loja/horarios', label: 'Horários', icon: Clock },
   { href: '/loja/tipos-de-pedido', label: 'Tipos de pedido', icon: ShoppingBag },
   { href: '/loja/notificacoes', label: 'Notificações', icon: Bell },
+  { href: '/loja/impressao', label: 'Impressão', icon: Printer },
   { href: '/loja/configuracoes', label: 'Configurações', icon: Settings },
 ];
 

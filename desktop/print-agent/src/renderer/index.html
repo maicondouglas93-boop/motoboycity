@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self'; script-src 'self';"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MOTOboyCity Impressão</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <div>
+          <h1>MOTOboyCity Impressão</h1>
+          <p class="subtitle">Impressão automática de comandas da loja online (bobina 80 mm)</p>
+        </div>
+        <span id="status-badge" class="badge badge-neutral">Carregando...</span>
+      </header>
+
+      <section class="card status-card">
+        <div class="status-grid">
+          <div>
+            <span class="meta-label">Loja conectada</span>
+            <strong id="store-name">—</strong>
+          </div>
+          <div>
+            <span class="meta-label">Tempo real (Socket.IO)</span>
+            <strong id="socket-status">Desconectado</strong>
+          </div>
+          <div>
+            <span class="meta-label">Impressas na sessão</span>
+            <strong id="printed-count">0</strong>
+          </div>
+          <div>
+            <span class="meta-label">Última sincronização</span>
+            <strong id="last-sync">—</strong>
+          </div>
+        </div>
+        <p id="status-error" class="alert alert-error hidden"></p>
+        <div class="actions">
+          <button type="button" id="btn-sync" class="btn btn-secondary">Verificar fila agora</button>
+          <button type="button" id="btn-pause" class="btn btn-secondary">Pausar</button>
+          <button type="button" id="btn-test-print" class="btn btn-primary">Testar impressão</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>1. Conexão com a loja</h2>
+        <div class="field">
+          <label for="api-url">Endereço do servidor MOTOboyCity</label>
+          <input id="api-url" type="url" placeholder="https://motoboycity-api.onrender.com" />
+        </div>
+        <div class="field">
+          <label for="agent-key">Chave do programa (gerada em Loja → Impressão)</label>
+          <input
+            id="agent-key"
+            type="password"
+            placeholder="mbc_prt_..."
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+        <div class="actions">
+          <button type="button" id="btn-test-conn" class="btn btn-secondary">
+            Validar chave
+          </button>
+          <span id="conn-feedback" class="inline-feedback"></span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>2. Impressora térmica (80 mm)</h2>
+        <div class="field">
+          <label for="printer-mode">Modo de conexão</label>
+          <select id="printer-mode">
+            <option value="WINDOWS_RAW">USB / Spooler Windows — ESC/POS direto (Recomendado)</option>
+            <option value="NETWORK_TCP">Rede local TCP/IP — porta 9100 (ESC/POS)</option>
+            <option value="WINDOWS_DRIVER">Driver Windows — impressão silenciosa (Fallback)</option>
+          </select>
+        </div>
+
+        <div id="windows-printer-group" class="field">
+          <label for="printer-name">Impressora instalada no Windows</label>
+          <div class="row">
+            <select id="printer-name"></select>
+            <button type="button" id="btn-refresh-printers" class="btn btn-secondary">
+              Atualizar lista
+            </button>
+          </div>
+        </div>
+
+        <div id="tcp-printer-group" class="field-row hidden">
+          <div class="field flex-2">
+            <label for="network-host">IP da impressora na rede</label>
+            <input id="network-host" type="text" placeholder="Ex.: 192.168.1.200" />
+          </div>
+          <div class="field flex-1">
+            <label for="network-port">Porta TCP</label>
+            <input id="network-port" type="number" min="1" max="65535" value="9100" />
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input id="auto-start" type="checkbox" checked />
+          <span>Iniciar automaticamente junto com o Windows (minimizado na bandeja)</span>
+        </label>
+
+        <div class="actions">
+          <button type="button" id="btn-save" class="btn btn-primary">Salvar e conectar</button>
+          <span id="save-feedback" class="inline-feedback"></span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Atividade recente</h2>
+        <ul id="log-list" class="log-list"></ul>
+      </section>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

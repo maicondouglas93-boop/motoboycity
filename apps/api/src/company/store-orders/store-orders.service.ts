@@ -9,6 +9,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import type {
@@ -23,6 +24,7 @@ import type {
   FormaDePagamento,
   ItemDoPedido,
   JanelaAgendada,
+  JobImpressaoLoja,
   PagamentoOnlineDoPedido,
   PassoDoPedido,
   PedidoDaLoja,
@@ -81,6 +83,7 @@ import type { AsaasWebhookEnvelope } from '../../finance/asaas/asaas.schemas';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StoreAsaasAccountService } from '../store-asaas/store-asaas-account.service';
 import { StoreAsaasClient } from '../store-asaas/store-asaas.client';
+import { StorePrintingService } from '../store-printing/store-printing.service';
 import { StoreCatalogService } from '../store-catalog/store-catalog.service';
 import {
   StoreCouponsService,
@@ -614,6 +617,7 @@ export class StoreOrdersService {
     private readonly asaas: StoreAsaasClient,
     private readonly marketing: StoreMarketingService,
     private readonly cupons: StoreCouponsService,
+    @Optional() private readonly impressao?: StorePrintingService,
   ) {}
 
   async checkout(
@@ -897,6 +901,7 @@ export class StoreOrdersService {
     if (gravado.stage === 'ACEITO') await this.chamarCorrida(companyId, gravado.id);
     const feito = paraPedido(gravado);
     await this.avisos.pedidoNovo(companyId, feito);
+    await this.impressao?.enqueueAutomaticForOrder(companyId, feito, 'ARRIVAL');
     return comWhatsappDaLoja(feito, whatsappDaLoja);
   }
 
@@ -1201,6 +1206,20 @@ export class StoreOrdersService {
     if (para === 'ACEITO') await this.chamarCorrida(companyId, id);
     if (para === 'PRONTO') await this.liberarCorrida(user, companyId, id);
     return this.paraALojaPorId(companyId, id);
+  }
+
+  /** Envia manualmente (ou reimprime) a comanda do pedido para a impressora da loja. */
+  async enfileirarImpressaoManual(
+    user: User,
+    id: string,
+    copies?: number,
+  ): Promise<JobImpressaoLoja> {
+    if (!this.impressao) {
+      throw new ConflictException('O serviço de impressão automática não está disponível.');
+    }
+    const companyId = await this.catalogo.resolveCompanyId(user);
+    const pedido = await this.paraALojaPorId(companyId, id);
+    return this.impressao.enqueueManualOrder(companyId, pedido, copies);
   }
 
   /**
@@ -1940,12 +1959,22 @@ export class StoreOrdersService {
         data: dados,
       });
       if (count === 1) {
+        const antes = paraPedido(linha);
         const depois = paraPedido(await this.prisma.storeOrder.findFirstOrThrow({ where: { id } }));
         // Quem fez a mudança é quem avisa: a outra aba, que perdeu a disputa,
         // não chega aqui, e o aviso não sai duas vezes.
-        await this.avisos.etapaMudou(companyId, paraPedido(linha), depois);
+        await this.avisos.etapaMudou(companyId, antes, depois);
+        if (
+          antes.etapa === 'AGUARDANDO_PAGAMENTO' &&
+          (depois.etapa === 'NOVO' || depois.etapa === 'ACEITO')
+        ) {
+          await this.impressao?.enqueueAutomaticForOrder(companyId, depois, 'ARRIVAL');
+        } else if (antes.etapa === 'NOVO' && depois.etapa === 'ACEITO') {
+          await this.impressao?.enqueueAutomaticForOrder(companyId, depois, 'ACCEPT');
+        }
         // O pedido caiu: as promoções que ele usou voltam a ter esse uso.
         if (depois.etapa === 'CANCELADO') {
+          await this.impressao?.cancelPendingForOrder(companyId, id);
           await this.devolverUsosDePromocao(linha);
           await this.devolverUsoDoCupom(linha);
           await this.devolverEstoque(linha);

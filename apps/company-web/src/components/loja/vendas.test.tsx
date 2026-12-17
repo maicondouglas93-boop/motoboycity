@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   operation: vi.fn(),
   settings: vi.fn(),
   updateAcceptsOrders: vi.fn(),
+  printingOverview: vi.fn(),
+  printOrder: vi.fn(),
 }));
 
 vi.mock('@/lib/api-client', () => ({
@@ -39,6 +41,10 @@ vi.mock('@/lib/api-client', () => ({
   companyStoreSettingsApi: {
     settings: mocks.settings,
     updateAcceptsOrders: mocks.updateAcceptsOrders,
+  },
+  companyStorePrintingApi: {
+    overview: mocks.printingOverview,
+    enqueueOrderPrint: mocks.printOrder,
   },
 }));
 
@@ -137,6 +143,11 @@ beforeEach(() => {
   mocks.vendas.mockResolvedValue([pedido()]);
   mocks.operation.mockResolvedValue(operacaoQueEntrega());
   mocks.settings.mockResolvedValue(LOJA);
+  mocks.printingOverview.mockResolvedValue({
+    config: { enabled: false, trigger: 'AO_CHEGAR', copies: 1, autoCut: true, beepOnPrint: true },
+    agent: null,
+    recentJobs: [],
+  });
 });
 
 describe('Vendas — entregador da loja', () => {

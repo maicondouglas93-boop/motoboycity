@@ -4,6 +4,7 @@ import type { Socket } from 'socket.io';
 import { credentialFingerprint } from '../auth/credential-fingerprint';
 import { PrismaService } from '../prisma/prisma.service';
 import { PublicTrackingTokenService } from '../common/public-tracking-token.service';
+import { generateStorePrintAgentKey } from '../company/store-printing/store-print-key.util';
 import { RealtimeGateway } from './realtime.gateway';
 
 interface MockSocket {
@@ -53,6 +54,7 @@ describe('RealtimeGateway', () => {
     driver: { findUnique: jest.Mock; update: jest.Mock };
     driverPresenceLog: { updateMany: jest.Mock };
     delivery: { findUnique: jest.Mock; updateMany: jest.Mock };
+    storePrintAgent: { findUnique: jest.Mock; updateMany: jest.Mock };
     $transaction: jest.Mock;
   };
   let publicTrackingTokens: { identifierFromToken: jest.Mock };
@@ -67,6 +69,10 @@ describe('RealtimeGateway', () => {
       driver: { findUnique: jest.fn(), update: jest.fn() },
       driverPresenceLog: { updateMany: jest.fn() },
       delivery: { findUnique: jest.fn(), updateMany: jest.fn() },
+      storePrintAgent: {
+        findUnique: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
       $transaction: jest.fn().mockResolvedValue(undefined),
     };
     publicTrackingTokens = { identifierFromToken: jest.fn() };
@@ -233,6 +239,30 @@ describe('RealtimeGateway', () => {
 
       expect(socket.disconnect).toHaveBeenCalledWith(true);
       expect(socket.join).not.toHaveBeenCalled();
+    });
+
+    it('coloca agente de impressão válido somente na sala store-print:{companyId} e permite desconexão', async () => {
+      const generated = generateStorePrintAgentKey();
+      prisma.storePrintAgent.findUnique.mockResolvedValue({
+        id: 'print-agent-1',
+        companyId: 'company-9',
+        keyHash: generated.keyHash,
+        status: 'ACTIVE',
+        company: { status: 'ACTIVE' },
+      });
+      const socket = mockSocket('print-1');
+      socket.handshake.auth = { printAgentKey: generated.rawKey };
+      serverSocketGet.mockReturnValue(socket);
+
+      await gateway.handleConnection(socket);
+
+      expect(socket.join).toHaveBeenCalledWith('store-print:company-9');
+      expect(gateway.isPrintAgentConnected('print-agent-1')).toBe(true);
+      expect(jwtService.verifyAsync).not.toHaveBeenCalled();
+
+      expect(gateway.disconnectPrintAgent('print-agent-1')).toBe(1);
+      expect(gateway.isPrintAgentConnected('print-agent-1')).toBe(false);
+      expect(socket.disconnect).toHaveBeenCalledWith(true);
     });
   });
 

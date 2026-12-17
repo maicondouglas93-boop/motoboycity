@@ -10,13 +10,15 @@ import {
   Put,
   UseGuards,
 } from '@nestjs/common';
-import type { CatalogoDoPedidoAvulso, PedidoDaLoja } from '@motoboycity/types';
+import type { CatalogoDoPedidoAvulso, JobImpressaoLoja, PedidoDaLoja } from '@motoboycity/types';
 import {
   storeManualOrderSchema,
+  storeManualPrintSchema,
   storeOrderCancelSchema,
   storeOrderStageSchema,
   webPushSubscriptionSchema,
   webPushUnsubscribeSchema,
+  type StoreManualPrintPayload,
   type StoreOrderCancelPayload,
   type StoreManualOrderPayload,
   type StoreOrderStagePayload,
@@ -117,5 +119,15 @@ export class StoreOrdersController {
   @Post(':id/own-courier')
   entregarComALoja(@CurrentUser() user: User, @Param('id') id: string): Promise<PedidoDaLoja> {
     return this.storeOrdersService.entregarComALoja(user, id);
+  }
+
+  /** Enfileira (ou reimprime) a comanda deste pedido no programa Windows da loja. */
+  @Post(':id/print')
+  imprimirNaImpressora(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(storeManualPrintSchema)) body: StoreManualPrintPayload,
+  ): Promise<JobImpressaoLoja> {
+    return this.storeOrdersService.enfileirarImpressaoManual(user, id, body?.copies);
   }
 }

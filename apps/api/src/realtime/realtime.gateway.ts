@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
 import type {
+  JobImpressaoParaAgente,
   OperationalActivityEvent,
   PublicDeliveryTrackingLocation,
   PickupArrivalEvent,
@@ -23,6 +24,10 @@ import {
 } from '../common/public-tracking-status';
 import { PublicTrackingTokenService } from '../common/public-tracking-token.service';
 import { isSandboxEnvironment } from '../common/runtime-environment';
+import {
+  extractStorePrintKeyPrefix,
+  verifyStorePrintAgentKeyHash,
+} from '../company/store-printing/store-print-key.util';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -41,6 +46,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private readonly logger = new Logger(RealtimeGateway.name);
   private readonly socketDriverId = new Map<string, string>();
   private readonly socketUserId = new Map<string, string>();
+  private readonly socketPrintAgentId = new Map<string, string>();
 
   constructor(
     private readonly jwtService: JwtService,
@@ -52,6 +58,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     const publicTrackingToken = this.extractPublicTrackingToken(client);
     if (publicTrackingToken) {
       await this.handlePublicTrackingConnection(client, publicTrackingToken);
+      return;
+    }
+
+    const printAgentKey = this.extractPrintAgentKey(client);
+    if (printAgentKey) {
+      await this.handlePrintAgentConnection(client, printAgentKey);
       return;
     }
 
@@ -163,6 +175,30 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     return socketIds.length;
   }
 
+  /** Encerra conexões de um programa de impressão revogado ou rotacionado. */
+  disconnectPrintAgent(agentId: string): number {
+    const socketIds = [...this.socketPrintAgentId.entries()]
+      .filter(([, connectedAgentId]) => connectedAgentId === agentId)
+      .map(([socketId]) => socketId);
+
+    for (const socketId of socketIds) {
+      this.socketPrintAgentId.delete(socketId);
+      this.server?.sockets?.sockets?.get(socketId)?.disconnect(true);
+    }
+    return socketIds.length;
+  }
+
+  isPrintAgentConnected(agentId: string): boolean {
+    for (const connectedAgentId of this.socketPrintAgentId.values()) {
+      if (connectedAgentId === agentId) return true;
+    }
+    return false;
+  }
+
+  emitStorePrintJob(companyId: string, job: JobImpressaoParaAgente): void {
+    this.server?.to(this.storePrintRoom(companyId)).emit('store-print:job', job);
+  }
+
   private disconnectClient(client: Socket): void {
     this.forgetSocket(client.id);
     client.disconnect(true);
@@ -171,6 +207,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private forgetSocket(socketId: string): void {
     this.socketDriverId.delete(socketId);
     this.socketUserId.delete(socketId);
+    this.socketPrintAgentId.delete(socketId);
   }
 
   private isDisconnected(client: Socket): boolean {
@@ -267,6 +304,55 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     return `public-tracking:${deliveryId}`;
   }
 
+  private storePrintRoom(companyId: string): string {
+    return `store-print:${companyId}`;
+  }
+
+  private async handlePrintAgentConnection(client: Socket, rawKey: string): Promise<void> {
+    const keyPrefix = extractStorePrintKeyPrefix(rawKey);
+    if (!keyPrefix) {
+      client.disconnect(true);
+      return;
+    }
+
+    const agent = await this.prisma.storePrintAgent.findUnique({
+      where: { keyPrefix },
+      select: {
+        id: true,
+        companyId: true,
+        keyHash: true,
+        status: true,
+        company: { select: { status: true } },
+      },
+    });
+    if (
+      !agent ||
+      agent.status !== 'ACTIVE' ||
+      agent.company.status !== 'ACTIVE' ||
+      !verifyStorePrintAgentKeyHash(rawKey, agent.keyHash) ||
+      this.isDisconnected(client)
+    ) {
+      this.disconnectClient(client);
+      return;
+    }
+
+    this.socketPrintAgentId.set(client.id, agent.id);
+    await client.join(this.storePrintRoom(agent.companyId));
+    if (this.isDisconnected(client)) {
+      this.forgetSocket(client.id);
+      return;
+    }
+    void this.prisma.storePrintAgent
+      .updateMany({
+        where: { id: agent.id },
+        data: { lastSeenAt: new Date() },
+      })
+      .catch(() => undefined);
+    this.logger.debug(
+      `Agente de impressão conectado: ${client.id} (empresa ${agent.companyId}, agente ${agent.id})`,
+    );
+  }
+
   private async handlePublicTrackingConnection(client: Socket, token: string): Promise<void> {
     const tokenId = this.publicTrackingTokens.identifierFromToken(token);
     if (!tokenId) {
@@ -343,5 +429,15 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private extractPublicTrackingToken(client: Socket): string | null {
     const value = client.handshake.auth?.['publicTrackingToken'];
     return typeof value === 'string' && value ? value : null;
+  }
+
+  private extractPrintAgentKey(client: Socket): string | null {
+    const authValue = client.handshake.auth?.['printAgentKey'];
+    if (typeof authValue === 'string' && authValue.trim()) {
+      return authValue.trim();
+    }
+    const headerValue = client.handshake.headers['x-print-agent-key'];
+    const raw = Array.isArray(headerValue) ? headerValue[0] : headerValue;
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
   }
 }

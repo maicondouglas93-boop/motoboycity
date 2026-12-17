@@ -26,6 +26,10 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CadastroDaVenda } from '@/components/loja/cadastro-da-venda';
 import { mensagemDoErro } from '@/components/loja/catalogo';
+import {
+  useEnviarPedidoImpressora,
+  useImpressaoDaLoja,
+} from '@/components/loja/impressao';
 import { CHAVE_DA_CONFIGURACAO } from '@/components/loja/link-da-loja';
 import { useOperacaoDaLoja } from '@/components/loja/operacao';
 import { useAcaoNaVenda, useVendasDaLoja, type VendaNoPainel } from '@/components/loja/vendas';
@@ -263,6 +267,8 @@ function Fila({
   const instante = useAgora();
   const somLiberado = useSomLiberado();
   const [aba, setAba] = useState<Aba>('andamento');
+  const impressao = useImpressaoDaLoja({ refetchInterval: false });
+  const impressoraAtiva = Boolean(impressao.data?.agent);
 
   const agora = new Date(instante);
 
@@ -391,6 +397,7 @@ function Fila({
                     preparoPadrao={operacao.recebimento.minutosDePreparo}
                     prazoDoAceiteMin={operacao.recebimento.prazoDoAceiteMin}
                     quemEntregaNaLoja={operacao.entrega.quemEntrega}
+                    impressoraAtiva={impressoraAtiva}
                   />
                 ))}
               </section>
@@ -409,6 +416,7 @@ function Fila({
               preparoPadrao={operacao.recebimento.minutosDePreparo}
               prazoDoAceiteMin={operacao.recebimento.prazoDoAceiteMin}
               quemEntregaNaLoja={operacao.entrega.quemEntrega}
+              impressoraAtiva={impressoraAtiva}
             />
           ))}
         </div>
@@ -444,6 +452,7 @@ function CartaoDaVenda({
   preparoPadrao,
   prazoDoAceiteMin,
   quemEntregaNaLoja,
+  impressoraAtiva = false,
 }: {
   venda: VendaNoPainel;
   agora: Date;
@@ -451,15 +460,18 @@ function CartaoDaVenda({
   prazoDoAceiteMin: number | null;
   /** Como a loja entrega hoje — decide se vale mostrar quem leva cada pedido. */
   quemEntregaNaLoja: QuemEntrega;
+  impressoraAtiva?: boolean;
 }) {
   const [expandida, setExpandida] = useState(false);
   const [cancelando, setCancelando] = useState(false);
   const [chamando, setChamando] = useState(false);
+  const [impressoEnviado, setImpressoEnviado] = useState(false);
   // Confirmar o Pix é dizer que o dinheiro entrou: pede um segundo toque.
   const [confirmandoPix, setConfirmandoPix] = useState(false);
   const [motivo, setMotivo] = useState(MOTIVOS[0] ?? '');
   const [preparo, setPreparo] = useState(preparoPadrao);
   const acaoNaVenda = useAcaoNaVenda();
+  const enviarImpressora = useEnviarPedidoImpressora();
   const ocupado = acaoNaVenda.isPending;
 
   const proxima = proximaEtapa(venda.modalidade, venda.etapa);
@@ -883,7 +895,34 @@ function CartaoDaVenda({
           >
             <Printer className="size-4" aria-hidden="true" /> Imprimir
           </Link>
+          {impressoraAtiva && venda.etapa !== 'AGUARDANDO_PAGAMENTO' && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={enviarImpressora.isPending}
+              onClick={() =>
+                enviarImpressora.mutate(
+                  { orderId: venda.id },
+                  {
+                    onSuccess: () => {
+                      setImpressoEnviado(true);
+                      setTimeout(() => setImpressoEnviado(false), 3000);
+                    },
+                  },
+                )
+              }
+            >
+              <Printer className="size-4" aria-hidden="true" />
+              {impressoEnviado ? 'Enviado p/ impressora' : 'Imprimir na impressora'}
+            </Button>
+          )}
         </div>
+        {enviarImpressora.isError && (
+          <p className="text-xs text-destructive" role="alert">
+            {mensagemDoErro(enviarImpressora.error, 'Não foi possível enviar para a impressora.')}
+          </p>
+        )}
 
         {expandida && (
           <div className="space-y-3 border-t pt-3 text-sm">

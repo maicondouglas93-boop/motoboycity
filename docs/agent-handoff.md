@@ -72,6 +72,15 @@ validação:
 Não marque item como concluído sem evidência de código e teste. Não registre
 secrets nem conteúdo de `.env` em nenhum dos três.
 
+## Publicado — impressão automática da loja online (`MOTOboyCity Impressão`)
+
+Publicação autorizada em **2026-12-17** na `main` (Render aplica a migration aditiva automaticamente no build; ensaio físico em bobina térmica real pendente no primeiro caixa):
+
+- **Migration aditiva:** `apps/api/prisma/migrations/20261217123000_store_auto_printing/migration.sql` (`store_print_settings`, `store_print_agents`, `store_print_jobs` e enums correspondentes), validada em PostgreSQL descartável local com `prisma migrate deploy` e `prisma migrate diff --exit-code` = 0.
+- **API e Tempo Real (`apps/api/src/company/store-printing/` + `RealtimeGateway`):** configuração por empresa (`GET/PUT /company/store/printing*`), pareamento com chave exclusiva `mbc_prt_...` (hash `SHA-256`, exibida uma única vez, revogação derruba o socket antigo), fila persistente idempotente (`auto:<storeOrderId>`), disparo automático em `StoreOrdersService` (pedidos online e avulsos, conforme `AO_CHEGAR` ou `AO_ACEITAR`, bloqueado em `AGUARDANDO_PAGAMENTO` e expirado em `CANCELADO`), envio manual `POST /company/store/orders/:id/print`, sala Socket.IO `store-print:{companyId}` e rotas `/print-agent/v1/*`.
+- **Painel da loja (`apps/company-web`):** nova tela `/loja/impressao` e botão rápido **Imprimir na impressora** em `/loja/vendas` quando há programa pareado.
+- **Programa Windows (`desktop/print-agent`, fora do `pnpm-workspace.yaml`):** app de bandeja Electron com ESC/POS CP850 80 mm (48 colunas), envio RAW via `winspool.drv` (`koffi`), TCP/IP porta 9100, fallback silencioso via driver Windows, armazenamento da chave com Windows DPAPI, URL padrão `https://motoboycity-api.onrender.com` e instalador NSIS gerado localmente em `desktop/print-agent/release/MOTOboyCity-Impressao-Setup-1.0.0.exe`. Runbook em `docs/runbooks/store-auto-printing.md`.
+
 ## Implementada localmente (não publicada/homologada) — Partner API B2B (`v1`)
 
 - **Cotação do Modo A:** `POST /partner/v1/quotes` confirma o destino e conserva o preço por 15 minutos na criação com `quoteToken`. Validada no Sandbox hospedado em `a338e6f` com Google Maps real. O escopo `quotes:read` autoriza a consulta.

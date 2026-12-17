@@ -506,6 +506,9 @@ model Company {
   storeSlugs           StoreSlug[]
   storeOperation       StoreOperation?
   storeOrders          StoreOrder[]
+  storePrintSettings   StorePrintSettings?
+  storePrintAgents     StorePrintAgent[]
+  storePrintJobs       StorePrintJob[]
   webPushSubscriptions WebPushSubscription[]
   storeAsaasAccount    StoreAsaasAccount?
   partnerApiKeys       PartnerApiKey[]
@@ -2502,6 +2505,7 @@ model StoreOrder {
   company          Company                @relation(fields: [companyId], references: [id], onDelete: Cascade)
   delivery         Delivery?              @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
   couponRedemption StoreCouponRedemption?
+  printJobs        StorePrintJob[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -2656,4 +2660,109 @@ model PartnerDeliveryLink {
   @@index([companyId, createdAt])
   @@index([partnerApiKeyId])
   @@map("partner_delivery_links")
+}
+
+// ============================================================================
+// 10. IMPRESSÃO AUTOMÁTICA DA LOJA ONLINE
+// ============================================================================
+
+enum StorePrintTrigger {
+  AO_CHEGAR
+  AO_ACEITAR
+}
+
+enum StorePrintAgentStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum StorePrintJobStatus {
+  PENDING
+  CLAIMED
+  PRINTED
+  FAILED
+  EXPIRED
+}
+
+enum StorePrintJobTrigger {
+  AUTO_ON_ARRIVAL
+  AUTO_ON_ACCEPT
+  MANUAL
+}
+
+/// Preferências de impressão automática da loja online em impressora térmica 80 mm.
+/// Ausência de linha equivale a impressão automática desligada (1 via, AO_CHEGAR).
+model StorePrintSettings {
+  companyId   String            @id
+  enabled     Boolean           @default(false)
+  trigger     StorePrintTrigger @default(AO_CHEGAR)
+  copies      Int               @default(1)
+  autoCut     Boolean           @default(true)
+  beepOnPrint Boolean           @default(true)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("store_print_settings")
+}
+
+/// Credencial isolada por loja para o programa Windows (`MOTOboyCity Impressão`).
+/// Nunca compartilha JWT humano: só acessa fila de comandas da própria empresa.
+model StorePrintAgent {
+  id          String                @id @default(uuid())
+  companyId   String
+  name        String                @db.VarChar(80)
+  /// Prefixo identificador ("mbc_prt_<8 hex>", 16 chars).
+  keyPrefix   String                @unique @db.VarChar(24)
+  /// Hash SHA-256 (hex, 64 chars) da chave completa; validado via timingSafeEqual.
+  keyHash     String                @db.VarChar(64)
+  status      StorePrintAgentStatus @default(ACTIVE)
+  lastSeenAt  DateTime?
+  printerName String?               @db.VarChar(160)
+  printerMode String?               @db.VarChar(30)
+  appVersion  String?               @db.VarChar(40)
+  revokedAt   DateTime?
+
+  company     Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  claimedJobs StorePrintJob[] @relation("StorePrintJobClaimedBy")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId, status])
+  @@map("store_print_agents")
+}
+
+/// Fila persistida de comandas a imprimir no computador da loja.
+/// `idempotencyKey` impede impressão duplicada em reconexões ou replay de webhook.
+model StorePrintJob {
+  id               String               @id @default(uuid())
+  companyId        String
+  storeOrderId     String
+  orderNumber      Int
+  trigger          StorePrintJobTrigger
+  status           StorePrintJobStatus  @default(PENDING)
+  idempotencyKey   String               @db.VarChar(128)
+  copies           Int                  @default(1)
+  /// Snapshot JSON (`PayloadComandaImpressao`) pronto para renderizar na impressora.
+  payload          Json
+  claimedByAgentId String?
+  claimedAt        DateTime?
+  printedAt        DateTime?
+  attempts         Int                  @default(0)
+  lastError        String?              @db.VarChar(300)
+
+  company        Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  storeOrder     StoreOrder       @relation(fields: [storeOrderId], references: [id], onDelete: Cascade)
+  claimedByAgent StorePrintAgent? @relation("StorePrintJobClaimedBy", fields: [claimedByAgentId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([companyId, idempotencyKey], map: "store_print_jobs_company_idempotency_key")
+  @@index([companyId, status, createdAt])
+  @@index([storeOrderId])
+  @@map("store_print_jobs")
 }
