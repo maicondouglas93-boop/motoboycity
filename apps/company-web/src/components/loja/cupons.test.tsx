@@ -62,7 +62,7 @@ function produto(
 }
 
 const CATALOGO: StoreCatalog = {
-  categories: [{ id: SECAO_ID, name: 'Açaís' }],
+  categories: [{ id: SECAO_ID, name: 'Açaís', paused: false }],
   products: [
     produto({ id: ACAI_ID, name: 'Açaí', price: 18 }),
     produto({ id: SUCO_ID, name: 'Suco', price: 10 }),

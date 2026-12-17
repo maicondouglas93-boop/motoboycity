@@ -2006,10 +2006,11 @@ enum StoreProductKind {
 
 /// Seção do cardápio: "Açaí", "Lanches", "Bebidas".
 model StoreCategory {
-  id        String @id @default(uuid())
+  id        String  @id @default(uuid())
   companyId String
-  name      String @db.VarChar(60)
+  name      String  @db.VarChar(60)
   position  Int
+  paused    Boolean @default(false)
 
   company    Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
   products   StoreProduct[]

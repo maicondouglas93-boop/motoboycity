@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({ catalog: vi.fn(), updateProductStatus: vi.fn()
 
 vi.mock('@/lib/api-client', () => ({ companyStoreCatalogApi: mocks }));
 
-const LANCHES = { id: 'lanches', name: 'Lanches' };
+const LANCHES = { id: 'lanches', name: 'Lanches', paused: false };
 
 function produto(extra: Partial<StoreProduct> & Pick<StoreProduct, 'id'>): StoreProduct {
   return {
@@ -72,6 +72,18 @@ describe('Produtos', () => {
     expect(screen.getByText('sem preço')).toBeInTheDocument();
     // Sem foto não trava a venda: vai na linha das recomendações.
     expect(screen.getByText('Falta ainda: sem foto.')).toBeInTheDocument();
+  });
+
+  it('mostra o bloqueio da categoria no filtro Pausados sem reclassificar o rascunho', async () => {
+    renderizar({
+      categories: [{ ...LANCHES, paused: true }],
+      products: [produto({ id: 'X-Burger' }), produto({ id: 'X-Bacon', status: 'DRAFT' })],
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pausados (1)' }));
+    expect(screen.getByText('X-Burger')).toBeInTheDocument();
+    expect(screen.getByText('Categoria pausada')).toBeInTheDocument();
+    expect(screen.queryByText('X-Bacon')).not.toBeInTheDocument();
   });
 
   it('loja nova começa pelas seções', async () => {

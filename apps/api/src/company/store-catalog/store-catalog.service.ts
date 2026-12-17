@@ -6,12 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type {
-  PublicStoreProduct,
-  StoreCatalog,
-  StoreCategory,
-  StoreProduct,
-} from '@motoboycity/types';
+import type { PublicStore, StoreCatalog, StoreCategory, StoreProduct } from '@motoboycity/types';
 import {
   estoqueDoCombo,
   estoqueNaVitrine,
@@ -159,7 +154,7 @@ export class StoreCatalogService {
     const ordenados = [...produtos].sort((a, b) => ordemDe(a) - ordemDe(b));
 
     return {
-      categories: categorias.map(({ id, name }) => ({ id, name })),
+      categories: categorias.map(({ id, name, paused }) => ({ id, name, paused })),
       products: ordenados.map(paraProduto),
     };
   }
@@ -173,11 +168,9 @@ export class StoreCatalogService {
    * daqui antes de alguém tentar pedir. Sem empresa no parâmetro de fora: quem
    * chama já resolveu a loja pelo link.
    */
-  async publicCatalog(
-    companyId: string,
-  ): Promise<{ categories: StoreCategory[]; products: PublicStoreProduct[] }> {
+  async publicCatalog(companyId: string): Promise<Pick<PublicStore, 'categories' | 'products'>> {
     const [categorias, produtos] = await Promise.all([
-      this.prisma.storeCategory.findMany({ where: { companyId }, orderBy: ORDEM }),
+      this.prisma.storeCategory.findMany({ where: { companyId, paused: false }, orderBy: ORDEM }),
       this.prisma.storeProduct.findMany({
         where: { companyId, status: 'PUBLISHED', categoryId: { not: null } },
         include: PRODUTO_COMPLETO,
@@ -186,7 +179,9 @@ export class StoreCatalogService {
     ]);
 
     const ordemDaCategoria = new Map(categorias.map((categoria, indice) => [categoria.id, indice]));
-    const publicados = produtos.map(paraProduto);
+    const publicados = produtos
+      .filter(({ categoryId }) => categoryId !== null && ordemDaCategoria.has(categoryId))
+      .map(paraProduto);
     // O combo só sai quando tudo o que ele leva está à venda: este mapa é o do que está no ar.
     const doCardapio = new Map(publicados.map((produto) => [produto.id, produto]));
     const vendaveis = publicados
@@ -250,7 +245,8 @@ export class StoreCatalogService {
     const criada = await this.prisma.storeCategory.create({
       data: { companyId, name: payload.name, position: (ultima._max.position ?? -1) + 1 },
     });
-    return { id: criada.id, name: criada.name };
+    const { id, name, paused } = criada;
+    return { id, name, paused };
   }
 
   async renameCategory(
@@ -264,7 +260,27 @@ export class StoreCatalogService {
       where: { id },
       data: { name: payload.name },
     });
-    return { id: salva.id, name: salva.name };
+    return { id: salva.id, name: salva.name, paused: salva.paused };
+  }
+
+  async updateCategoryAvailability(
+    user: User,
+    id: string,
+    paused: boolean,
+  ): Promise<StoreCategory> {
+    const companyId = await this.resolveCompanyId(user);
+    try {
+      return await this.prisma.storeCategory.update({
+        where: { id, companyId },
+        data: { paused },
+        select: { id: true, name: true, paused: true },
+      });
+    } catch (erro) {
+      if (erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === 'P2025') {
+        throw new NotFoundException('Categoria não encontrada.');
+      }
+      throw erro;
+    }
   }
 
   /**
@@ -324,7 +340,7 @@ export class StoreCatalogService {
       where: { companyId },
       orderBy: ORDEM,
     });
-    return ordenadas.map(({ id, name }) => ({ id, name }));
+    return ordenadas.map(({ id, name, paused }) => ({ id, name, paused }));
   }
 
   /** Produto novo entra no fim da categoria dele. */

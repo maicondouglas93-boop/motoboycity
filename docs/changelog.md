@@ -18457,3 +18457,10 @@ Nenhuma alteração em produção, deploy, migration, commit ou push realizada n
 ## 2026-12-15 — Validação da cotação Partner no Sandbox hospedado
 
 - O commit `a338e6f` manteve a cotação e a criação em R$ 15,00 e 1,77 km no teste com Google Maps real. A entrega fictícia foi cancelada e a chave de teste revogada. A credencial existente da Nova Farma recebeu `quotes:read` no Sandbox.
+
+## 2026-12-17 — Pausa de categorias e pratos na loja online
+
+- Em **Produtos → Organizar categorias**, a empresa pode pausar e retomar uma seção inteira ou mudar a disponibilidade de um prato ou combo. A lista de Produtos mostra as pausas da categoria e dos itens dos combos, com inclusão no filtro **Pausados**.
+- `store_categories.paused` é gravado pelo catálogo com escopo por empresa. O cardápio e o checkout filtram a categoria antes de montar os combos, de modo que uma sacola já aberta não consegue pedir um item retirado da loja. A retomada preserva os estados individuais e o estoque. A migration `20261217112242_pause_store_categories` mantém as categorias existentes ativas.
+- Validação local com PostgreSQL e Redis descartáveis. A migration foi aplicada e passaram 90 testes unitários da API, 14 E2E de catálogo, combos e pedidos e 676 testes do Company. Os testes E2E e Company completaram após repetir com menos concorrência e margem maior de timeout. Typecheck e lint do monorepo, builds da API e do Company e `git diff --check` passaram. A publicação depende de aplicar a migration antes de subir a API.
+- Publicação separada por serviço. O Company mantém os controles individuais com a API anterior e mostra a pausa de categoria quando o catálogo retorna o campo `paused`. A publicação da API pela main também leva a cotação do Modo A já versionada. O build do Render aplica a migration aditiva antes de iniciar a API. A validação da migration e do deploy em produção depende da conclusão desse build.

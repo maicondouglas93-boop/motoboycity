@@ -78,7 +78,7 @@ export interface PublicStore {
   name: string;
   identity: StoreIdentity;
   /** Só as seções com algo à venda, na ordem da loja. */
-  categories: StoreCategory[];
+  categories: Pick<StoreCategory, 'id' | 'name'>[];
   /** Só o que dá para comprar, na ordem do cardápio. */
   products: PublicStoreProduct[];
   /**

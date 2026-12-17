@@ -32,8 +32,8 @@ function produto(id: string, categoryId: string | null, extra: Partial<StoreProd
 
 const CATALOGO: StoreCatalog = {
   categories: [
-    { id: 'lanches', name: 'Lanches' },
-    { id: 'bebidas', name: 'Bebidas' },
+    { id: 'lanches', name: 'Lanches', paused: false },
+    { id: 'bebidas', name: 'Bebidas', paused: false },
   ],
   products: [
     produto('x-burger', 'lanches'),

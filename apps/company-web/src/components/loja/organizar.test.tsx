@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   catalog: vi.fn(),
   createCategory: vi.fn(),
   renameCategory: vi.fn(),
+  updateCategoryAvailability: vi.fn(),
+  updateProductStatus: vi.fn(),
   deleteCategory: vi.fn(),
   reorderCategories: vi.fn(),
   reorderProducts: vi.fn(),
@@ -41,9 +43,9 @@ function produto(id: string, categoryId: string | null): StoreProduct {
 
 const CATALOGO: StoreCatalog = {
   categories: [
-    { id: 'lanches', name: 'Lanches' },
-    { id: 'bebidas', name: 'Bebidas' },
-    { id: 'vazia', name: 'Promoções' },
+    { id: 'lanches', name: 'Lanches', paused: false },
+    { id: 'bebidas', name: 'Bebidas', paused: false },
+    { id: 'vazia', name: 'Promoções', paused: false },
   ],
   products: [
     produto('X-Burger', 'lanches'),
@@ -72,7 +74,7 @@ function servidorDepois(catalogo: StoreCatalog) {
 
 /** Os nomes na ordem em que aparecem na tela. */
 function ordemDosProdutos(): string[] {
-  return screen.getAllByRole('listitem').map((item) => item.textContent ?? '');
+  return screen.getAllByRole('listitem').map((item) => item.firstElementChild?.textContent ?? '');
 }
 
 function ordemDasCategorias(): string[] {
@@ -195,8 +197,66 @@ describe('Organizar o catálogo', () => {
     await waitFor(() => expect(mocks.deleteCategory).toHaveBeenCalledWith('token', 'vazia'));
   });
 
+  it('pausa e retoma uma categoria sem gravar os estados dos produtos', async () => {
+    let catalogo = CATALOGO;
+    mocks.catalog.mockImplementation(async () => catalogo);
+    mocks.updateCategoryAvailability.mockImplementation(
+      async (_token: string, id: string, { paused }: { paused: boolean }) => {
+        const categoria = { id, name: 'Lanches', paused };
+        catalogo = {
+          ...catalogo,
+          categories: catalogo.categories.map((item) => (item.id === id ? categoria : item)),
+        };
+        return categoria;
+      },
+    );
+    renderizar();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pausar categoria Lanches' }));
+    expect(await screen.findByText('Categoria pausada')).toBeInTheDocument();
+    expect(mocks.updateCategoryAvailability).toHaveBeenCalledWith('token', 'lanches', {
+      paused: true,
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Retomar categoria Lanches' }));
+    await screen.findByRole('button', { name: 'Pausar categoria Lanches' });
+    expect(mocks.updateCategoryAvailability).toHaveBeenLastCalledWith('token', 'lanches', {
+      paused: false,
+    });
+    expect(mocks.updateProductStatus).not.toHaveBeenCalled();
+  });
+
+  it('mantém o controle do prato quando a API ainda não inclui a pausa de categorias', async () => {
+    mocks.catalog.mockResolvedValue({
+      ...CATALOGO,
+      categories: CATALOGO.categories.map(({ id, name }) => ({ id, name })),
+    });
+    renderizar();
+
+    expect(await screen.findByRole('button', { name: 'Pausar produto X-Burger' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Pausar categoria Lanches' })).toBeNull();
+  });
+
+  it('pausa um prato na lista de sua categoria', async () => {
+    const pausado = { ...produto('X-Burger', 'lanches'), status: 'PAUSED' } as const;
+    mocks.updateProductStatus.mockResolvedValue(pausado);
+    servidorDepois({
+      ...CATALOGO,
+      products: CATALOGO.products.map((item) => (item.id === pausado.id ? pausado : item)),
+    });
+    renderizar();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Pausar produto X-Burger' }));
+    expect(
+      await screen.findByRole('button', { name: 'Retomar produto X-Burger' }),
+    ).toBeInTheDocument();
+    expect(mocks.updateProductStatus).toHaveBeenCalledWith('token', 'X-Burger', {
+      status: 'PAUSED',
+    });
+  });
+
   it('cria a categoria no fim', async () => {
-    const sobremesas = { id: 'sobremesas', name: 'Sobremesas' };
+    const sobremesas = { id: 'sobremesas', name: 'Sobremesas', paused: false };
     mocks.createCategory.mockResolvedValue(sobremesas);
     servidorDepois({ ...CATALOGO, categories: [...CATALOGO.categories, sobremesas] });
     renderizar();

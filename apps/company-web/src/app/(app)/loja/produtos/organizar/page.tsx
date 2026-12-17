@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useIsMutating, useMutation } from '@tanstack/react-query';
 import type { StoreCategory, StoreProduct } from '@motoboycity/types';
-import { ArrowLeft, ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Pause, Play, Plus, Trash2 } from 'lucide-react';
 import {
   CHAVE_DA_FILA,
   comProdutosReordenados,
@@ -35,8 +35,7 @@ import { session } from '@/lib/session';
  */
 
 /**
- * Renomear no lugar, sem tela de edição: a categoria só tem nome, e abrir um
- * formulário para um campo só seria atrito sem contrapartida.
+ * Renomear no lugar, sem abrir uma tela de edição.
  *
  * Grava ao sair do campo ou no Enter; Esc desiste. O que foi digitado fica no
  * campo até a resposta chegar: soltá-lo antes mostraria, por um instante, o
@@ -121,6 +120,36 @@ export default function LojaOrganizarPage() {
       fila.mudarNaTela((atual) => ({ ...atual, categories: [...atual.categories, categoria] }));
     },
     onError: (falha) => setErro(mensagemDoErro(falha, 'Não foi possível criar a categoria.')),
+    onSettled: fila.depoisDeGravar,
+  });
+
+  const disponibilidadeDaCategoria = useMutation({
+    ...fila.opcoes,
+    mutationFn: ({ id, paused }: { id: string; paused: boolean }) =>
+      companyStoreCatalogApi.updateCategoryAvailability(token as string, id, { paused }),
+    onSuccess: ({ id, paused }) =>
+      fila.mudarNaTela((atual) => ({
+        ...atual,
+        categories: atual.categories.map((item) => (item.id === id ? { ...item, paused } : item)),
+      })),
+    onError: (falha) =>
+      setErro(mensagemDoErro(falha, 'Não foi possível mudar a disponibilidade da categoria.')),
+    onSettled: fila.depoisDeGravar,
+  });
+
+  const disponibilidadeDoProduto = useMutation({
+    ...fila.opcoes,
+    mutationFn: (produto: StoreProduct) =>
+      companyStoreCatalogApi.updateProductStatus(token as string, produto.id, {
+        status: produto.status === 'PAUSED' ? 'PUBLISHED' : 'PAUSED',
+      }),
+    onSuccess: (salvo) =>
+      fila.mudarNaTela((atual) => ({
+        ...atual,
+        products: atual.products.map((produto) => (produto.id === salvo.id ? salvo : produto)),
+      })),
+    onError: (falha) =>
+      setErro(mensagemDoErro(falha, 'Não foi possível mudar a disponibilidade do produto.')),
     onSettled: fila.depoisDeGravar,
   });
 
@@ -209,7 +238,7 @@ export default function LojaOrganizarPage() {
           </Link>
           <h1>Organizar o catálogo</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Esta é a ordem em que o cliente vê. O que estiver no topo é o que ele encontra primeiro.
+            Mude a ordem ou a disponibilidade dos itens do cardápio.
           </p>
         </div>
         {catalogo.isSuccess && (
@@ -316,6 +345,34 @@ export default function LojaOrganizarPage() {
                         {daCategoria.length} {daCategoria.length === 1 ? 'produto' : 'produtos'}
                       </Badge>
 
+                      {categoria.paused && (
+                        <Badge className="bg-warning-soft text-warning" variant="secondary">
+                          Categoria pausada
+                        </Badge>
+                      )}
+                      {typeof categoria.paused === 'boolean' && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={disponibilidadeDaCategoria.isPending}
+                          aria-label={`${categoria.paused ? 'Retomar' : 'Pausar'} categoria ${categoria.name}`}
+                          onClick={() => {
+                            setErro(null);
+                            disponibilidadeDaCategoria.mutate({
+                              id: categoria.id,
+                              paused: !categoria.paused,
+                            });
+                          }}
+                        >
+                          {categoria.paused ? (
+                            <Play aria-hidden="true" />
+                          ) : (
+                            <Pause aria-hidden="true" />
+                          )}
+                          {categoria.paused ? 'Retomar categoria' : 'Pausar categoria'}
+                        </Button>
+                      )}
+
                       {/* Excluir categoria com produto dentro deixaria todos
                           eles sem seção — invisíveis na loja, sem a loja
                           perceber. O botão só libera vazia, e a API confere. */}
@@ -338,6 +395,12 @@ export default function LojaOrganizarPage() {
                       </Button>
                     </div>
 
+                    {categoria.paused && daCategoria.length > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        Os produtos publicados voltam à loja ao retomar a categoria.
+                      </p>
+                    )}
+
                     {daCategoria.length === 0 ? (
                       <p className="pl-10 text-xs text-muted-foreground">
                         Categoria vazia. Ela não aparece na loja enquanto não tiver produto.
@@ -347,13 +410,27 @@ export default function LojaOrganizarPage() {
                         {daCategoria.map((produto, posicao) => (
                           <li
                             key={produto.id}
-                            className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"
+                            className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm"
                           >
                             <span className="min-w-0 flex-1 truncate">{produto.name}</span>
                             {produto.status !== 'PUBLISHED' && (
                               <Badge variant="outline" className="text-muted-foreground">
                                 {produto.status === 'DRAFT' ? 'Rascunho' : 'Pausado'}
                               </Badge>
+                            )}
+                            {produto.status !== 'DRAFT' && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={disponibilidadeDoProduto.isPending}
+                                aria-label={`${produto.status === 'PAUSED' ? 'Retomar' : 'Pausar'} produto ${produto.name}`}
+                                onClick={() => {
+                                  setErro(null);
+                                  disponibilidadeDoProduto.mutate(produto);
+                                }}
+                              >
+                                {produto.status === 'PAUSED' ? 'Retomar' : 'Pausar'}
+                              </Button>
                             )}
                             <Button
                               variant="ghost"

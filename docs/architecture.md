@@ -112,6 +112,11 @@ empresa resolvido pelo vínculo ativo, como nos demais módulos da empresa.
   `loja-mock.ts`.
 - **Categoria com produto não sai** (409, `STORE_CATEGORY_NOT_EMPTY`), com
   `ON DELETE RESTRICT` no banco como segunda defesa.
+- **Pausa de categoria.** `PUT /company/store/categories/:id/availability`
+  recebe `{ paused: boolean }` e grava somente `store_categories.paused`. O
+  catálogo do painel inclui esse campo; o público filtra as categorias
+  pausadas antes de avaliar os produtos e os combos. O checkout usa o mesmo
+  catálogo público e recusa itens indisponíveis de sacolas abertas.
 - **A foto é do servidor.** Sobe por `PUT products/:id/image` (arquivo, até
   5 MB), passa pela checagem de bytes de `media/supported-image.ts` — a mesma
   do avatar — e vai para o ImageKit. O produto guarda o endereço e o

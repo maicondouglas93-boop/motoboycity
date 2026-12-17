@@ -244,6 +244,17 @@ describe('StoreCatalogController (e2e)', () => {
       .expect(200);
 
     // A outra empresa não enxerga nem mexe.
+    expect(lanches.body.paused).toBe(false);
+    await request(servidor)
+      .put(`/company/store/categories/${lanches.body.id}/availability`)
+      .set(comoB())
+      .send({ paused: true })
+      .expect(404);
+    await request(servidor)
+      .put(`/company/store/categories/${lanches.body.id}/availability`)
+      .set(comoA())
+      .send({ paused: 'true' })
+      .expect(400);
     await request(servidor)
       .put(`/company/store/products/${produto.id}/status`)
       .set(comoB())

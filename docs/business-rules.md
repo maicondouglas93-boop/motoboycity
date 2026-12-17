@@ -814,6 +814,15 @@ ordem que ele escolheu era promoções, cupons, combos, destaques).
   formulário o tira sozinho na próxima vez que se salva;
 - quando há destaque na página, a barra de categorias ganha um primeiro chip, "Destaques", que leva ao alto.
 
+## Loja online: pausa do cardápio
+
+- Pausar uma categoria oculta seus produtos na vitrine e impede pedidos novos
+  que contenham esses itens. Combos ficam indisponíveis se dependerem de um
+  item da categoria pausada, mesmo quando o combo pertence a outra categoria.
+- Retomar uma categoria reexibe os produtos publicados aptos à venda. Rascunhos
+  e produtos pausados individualmente permanecem fora do cardápio. Pedidos
+  já feitos, estoque e dados do produto ficam preservados.
+
 ## Loja online: estoque
 
 Pedido do usuário em 2026-09-30: "um campo opcional para informar estoque".

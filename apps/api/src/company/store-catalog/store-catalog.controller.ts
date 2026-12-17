@@ -18,11 +18,13 @@ import {
   reorderStoreCategoriesSchema,
   reorderStoreProductsSchema,
   storeCategoryNameSchema,
+  updateStoreCategoryAvailabilitySchema,
   updateStoreProductStatusSchema,
   upsertStoreProductSchema,
   type ReorderStoreCategoriesPayload,
   type ReorderStoreProductsPayload,
   type StoreCategoryNamePayload,
+  type UpdateStoreCategoryAvailabilityPayload,
   type UpdateStoreProductStatusPayload,
   type UpsertStoreProductPayload,
 } from '@motoboycity/validation';
@@ -78,6 +80,16 @@ export class StoreCatalogController {
     @Body(new ZodValidationPipe(storeCategoryNameSchema)) body: StoreCategoryNamePayload,
   ): Promise<StoreCategory> {
     return this.storeCatalogService.renameCategory(user, id, body);
+  }
+
+  @Put('categories/:id/availability')
+  updateCategoryAvailability(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(updateStoreCategoryAvailabilitySchema))
+    body: UpdateStoreCategoryAvailabilityPayload,
+  ): Promise<StoreCategory> {
+    return this.storeCatalogService.updateCategoryAvailability(user, id, body.paused);
   }
 
   @Delete('categories/:id')

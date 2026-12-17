@@ -41,6 +41,7 @@ function semRepetidos(ids: readonly string[]): boolean {
 }
 
 export const storeCategoryNameSchema = z.object({ name: nomeSchema(60) });
+export const updateStoreCategoryAvailabilitySchema = z.object({ paused: z.boolean() });
 
 /** A ordem nova das categorias — todas elas, e nenhuma a mais. */
 export const reorderStoreCategoriesSchema = z.object({
@@ -186,6 +187,9 @@ export type StoreProductStatusValue = z.infer<typeof storeProductStatusSchema>;
 export type StoreProductKindValue = z.infer<typeof storeProductKindSchema>;
 export type StoreComboItemInput = z.infer<typeof storeComboItemInputSchema>;
 export type StoreCategoryNamePayload = z.infer<typeof storeCategoryNameSchema>;
+export type UpdateStoreCategoryAvailabilityPayload = z.infer<
+  typeof updateStoreCategoryAvailabilitySchema
+>;
 export type ReorderStoreCategoriesPayload = z.infer<typeof reorderStoreCategoriesSchema>;
 export type ReorderStoreProductsPayload = z.infer<typeof reorderStoreProductsSchema>;
 export type StoreProductSizeInput = z.infer<typeof storeProductSizeInputSchema>;

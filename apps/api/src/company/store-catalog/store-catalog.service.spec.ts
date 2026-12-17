@@ -179,8 +179,8 @@ describe('StoreCatalogService', () => {
   describe('catalog', () => {
     it('devolve o cardápio na ordem das categorias, os sem categoria por último, e dinheiro em número', async () => {
       prisma.storeCategory.findMany.mockResolvedValue([
-        { id: CATEGORIA_A, name: 'Açaí', position: 0 },
-        { id: CATEGORIA_B, name: 'Lanches', position: 1 },
+        { id: CATEGORIA_A, name: 'Açaí', position: 0, paused: false },
+        { id: CATEGORIA_B, name: 'Lanches', position: 1, paused: true },
       ]);
       prisma.storeProduct.findMany.mockResolvedValue([
         produtoGravado({ id: 'lanche', categoryId: CATEGORIA_B }),
@@ -191,8 +191,8 @@ describe('StoreCatalogService', () => {
       const catalogo = await service.catalog(membro);
 
       expect(catalogo.categories).toEqual([
-        { id: CATEGORIA_A, name: 'Açaí' },
-        { id: CATEGORIA_B, name: 'Lanches' },
+        { id: CATEGORIA_A, name: 'Açaí', paused: false },
+        { id: CATEGORIA_B, name: 'Lanches', paused: true },
       ]);
       expect(catalogo.products.map((produto) => produto.id)).toEqual([
         'acai',

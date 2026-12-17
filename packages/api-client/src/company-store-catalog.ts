@@ -3,6 +3,7 @@ import type {
   ReorderStoreCategoriesPayload,
   ReorderStoreProductsPayload,
   StoreCategoryNamePayload,
+  UpdateStoreCategoryAvailabilityPayload,
   UpdateStoreProductStatusPayload,
   UpsertStoreProductPayload,
 } from '@motoboycity/validation';
@@ -51,6 +52,14 @@ export function createCompanyStoreCatalogApi({ baseUrl }: CompanyStoreCatalogApi
 
     renameCategory(accessToken: string, id: string, payload: StoreCategoryNamePayload) {
       return enviar<StoreCategory>(accessToken, `/categories/${id}`, 'PUT', payload);
+    },
+
+    updateCategoryAvailability(
+      accessToken: string,
+      id: string,
+      payload: UpdateStoreCategoryAvailabilityPayload,
+    ) {
+      return enviar<StoreCategory>(accessToken, `/categories/${id}/availability`, 'PUT', payload);
     },
 
     /** Recusada (409) enquanto a categoria tiver produto. */

@@ -78,20 +78,39 @@ export default function LojaProdutosPage() {
 
   const produtos = useMemo(() => catalogo.data?.products ?? [], [catalogo.data]);
   const categorias = useMemo(() => catalogo.data?.categories ?? [], [catalogo.data]);
+  const categoriasPorId = useMemo(
+    () => new Map(categorias.map((item) => [item.id, item])),
+    [categorias],
+  );
+  const porId = useMemo(() => produtoPorId(produtos), [produtos]);
 
   const comPendencias = useMemo(() => {
-    // O combo é conferido pelo que leva: o produto pausado ou excluído o tira do ar.
-    const porId = produtoPorId(produtos);
+    const categoriaPausada = (id: string | null) =>
+      id !== null && categoriasPorId.get(id)?.paused === true;
     return produtos.map((produto) => {
+      const categoriaDoProdutoPausada = categoriaPausada(produto.categoryId);
+      const comboComCategoriaPausada = produto.comboItems.some((item) =>
+        categoriaPausada(porId.get(item.productId)?.categoryId ?? null),
+      );
+      const motivoDaPausa =
+        produto.status !== 'PUBLISHED'
+          ? null
+          : categoriaDoProdutoPausada
+            ? 'Categoria pausada'
+            : comboComCategoriaPausada
+              ? 'Item do combo em categoria pausada'
+              : null;
+      const statusNoCardapio: StoreProductStatus = motivoDaPausa ? 'PAUSED' : produto.status;
       const pendencias = storeProductIssues(produto, porId);
       return {
         produto,
+        statusNoCardapio,
+        motivoDaPausa,
         bloqueiam: pendencias.filter((item) => item.blocking),
         leves: pendencias.filter((item) => !item.blocking),
       };
     });
-  }, [produtos]);
-  const porId = useMemo(() => produtoPorId(produtos), [produtos]);
+  }, [produtos, porId, categoriasPorId]);
 
   /**
    * O alarme conta só os PUBLICADOS que travam a venda.
@@ -104,20 +123,20 @@ export default function LojaProdutosPage() {
    * acende se a regra ficar mais exigente depois de o produto ir ao ar.
    */
   const quebrados = comPendencias.filter(
-    (item) => item.produto.status === 'PUBLISHED' && item.bloqueiam.length > 0,
+    (item) => item.statusNoCardapio === 'PUBLISHED' && item.bloqueiam.length > 0,
   );
 
   const lista = useMemo(() => {
     const termo = busca.trim().toLowerCase();
-    return comPendencias.filter(({ produto, bloqueiam }) => {
+    return comPendencias.filter(({ produto, bloqueiam, statusNoCardapio }) => {
       const casaBusca = !termo || produto.name.toLowerCase().includes(termo);
       const casaCategoria = !categoria || produto.categoryId === categoria;
       const casaFiltro =
         filtro === 'todos'
           ? true
           : filtro === 'problemas'
-            ? produto.status === 'PUBLISHED' && bloqueiam.length > 0
-            : produto.status === filtro;
+            ? statusNoCardapio === 'PUBLISHED' && bloqueiam.length > 0
+            : statusNoCardapio === filtro;
       return casaBusca && casaCategoria && casaFiltro;
     });
   }, [busca, categoria, filtro, comPendencias]);
@@ -125,7 +144,7 @@ export default function LojaProdutosPage() {
   if (!token) return <p className="text-sm text-muted-foreground">Faça login para continuar.</p>;
 
   const contar = (status: StoreProductStatus) =>
-    produtos.filter((produto) => produto.status === status).length;
+    comPendencias.filter((item) => item.statusNoCardapio === status).length;
 
   const filtros: Array<{ valor: Filtro; texto: string }> = [
     { valor: 'todos', texto: `Todos (${produtos.length})` },
@@ -147,12 +166,12 @@ export default function LojaProdutosPage() {
           <p className="mt-1 text-sm text-muted-foreground">
             O que sua loja vende. Um produto por item do cardápio — os tamanhos ficam dentro dele —,
             e combos, que juntam vários produtos por um preço só. Os publicados aparecem na página
-            da loja.
+            da loja quando suas categorias estão ativas.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href="/loja/produtos/organizar" className={buttonVariants({ variant: 'outline' })}>
-            <ArrowUpDown className="size-4" /> Organizar
+            <ArrowUpDown className="size-4" /> Organizar categorias
           </Link>
           <Link
             href="/loja/produtos/novo?tipo=combo"
@@ -303,12 +322,11 @@ export default function LojaProdutosPage() {
           </div>
 
           <Card className="gap-0 divide-y py-0">
-            {lista.map(({ produto, bloqueiam, leves }) => {
+            {lista.map(({ produto, bloqueiam, leves, statusNoCardapio, motivoDaPausa }) => {
               const opcoes = resumoDeOpcoes(produto);
-              const rotulo = SITUACOES[produto.status];
-              const noArQuebrado = produto.status === 'PUBLISHED' && bloqueiam.length > 0;
-              const nomeDaCategoria =
-                categorias.find((item) => item.id === produto.categoryId)?.name ?? null;
+              const rotulo = SITUACOES[statusNoCardapio];
+              const noArQuebrado = statusNoCardapio === 'PUBLISHED' && bloqueiam.length > 0;
+              const nomeDaCategoria = categoriasPorId.get(produto.categoryId ?? '')?.name;
               const mudando = situacao.isPending && situacao.variables?.id === produto.id;
               const estoque = estoqueNaLista(produto, porId);
 
@@ -338,7 +356,7 @@ export default function LojaProdutosPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold">{produto.name}</span>
                       <Badge className={rotulo.classe} variant="secondary">
-                        {rotulo.texto}
+                        {motivoDaPausa ?? rotulo.texto}
                       </Badge>
                       {produto.kind === 'COMBO' && (
                         <Badge
@@ -416,8 +434,13 @@ export default function LojaProdutosPage() {
                         size="sm"
                         disabled={mudando}
                         onClick={() => mudarSituacao(produto, 'PAUSED')}
+                        title={
+                          motivoDaPausa
+                            ? 'Manter este produto pausado mesmo quando a categoria voltar'
+                            : undefined
+                        }
                       >
-                        Pausar
+                        {motivoDaPausa ? 'Pausar individualmente' : 'Pausar'}
                       </Button>
                     ) : (
                       /* Publicar com pendência que trava a venda seria pôr no

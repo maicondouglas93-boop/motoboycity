@@ -29,7 +29,7 @@ vi.mock('@/lib/api-client', () => ({
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push }) }));
 
-const LANCHES = { id: '11111111-1111-4111-8111-111111111111', name: 'Lanches' };
+const LANCHES = { id: '11111111-1111-4111-8111-111111111111', name: 'Lanches', paused: false };
 
 const NO_AR: StoreProduct = {
   id: '22222222-2222-4222-8222-222222222222',

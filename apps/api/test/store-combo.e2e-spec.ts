@@ -505,6 +505,52 @@ describe('Combos da loja (e2e)', () => {
     expect(await daPagina(combo.id)).toMatchObject({ esgotado: false, restam: 4 });
   });
 
+  it('pausa a categoria, bloqueia sacolas antigas e restaura só os itens publicados', async () => {
+    zerarLimite();
+    const categoria = await request(servidor())
+      .post('/company/store/categories')
+      .set(comoLoja())
+      .send({ name: 'Porções' })
+      .expect(201);
+    const categoryId = categoria.body.id as string;
+    const porcao = await criarProduto({ name: 'Porção de batata', categoryId, stock: 3 });
+    const pausado = await criarProduto({ name: 'Porção esgotada', categoryId, status: 'PAUSED' });
+    const combo = await criarCombo([{ productId: porcao.id, sizeId: null, quantity: 1 }]);
+    const mudarPausa = (paused: boolean) =>
+      request(servidor())
+        .put(`/company/store/categories/${categoryId}/availability`)
+        .set(comoLoja())
+        .send({ paused })
+        .expect(200);
+
+    expect(await daPagina(combo.id)).toBeDefined();
+    expect((await mudarPausa(true)).body).toMatchObject({ id: categoryId, paused: true });
+    const suspensa = await pagina();
+    expect(suspensa.categories.some((item) => item.id === categoryId)).toBe(false);
+    expect(suspensa.products.map((item) => item.id)).not.toContain(porcao.id);
+    expect(suspensa.products.map((item) => item.id)).not.toContain(combo.id);
+    for (const item of [porcao, combo]) {
+      const recusado = await pedir([
+        { produtoId: item.id, quantidade: 1, preco: item.price! },
+      ]).expect(409);
+      expect(recusado.body.code).toBe('STORE_ORDER_ITEM_UNAVAILABLE');
+    }
+    expect(await estoqueNoBanco(porcao.id)).toBe(3);
+
+    expect((await mudarPausa(false)).body).toMatchObject({ paused: false });
+    const reaberta = await pagina();
+    expect(reaberta.categories).toContainEqual({ id: categoryId, name: 'Porções' });
+    expect(reaberta.products.map((item) => item.id)).toEqual(
+      expect.arrayContaining([porcao.id, combo.id]),
+    );
+    expect(reaberta.products.map((item) => item.id)).not.toContain(pausado.id);
+    const pedido = await pedir([
+      { produtoId: porcao.id, quantidade: 1, preco: porcao.price! },
+    ]).expect(201);
+    expect((pedido.body as PedidoDaLoja).subtotal).toBe(porcao.price);
+    expect(await estoqueNoBanco(porcao.id)).toBe(2);
+  });
+
   it('o preço do combo que a página mostrou é o que vale: outro total é recusado', async () => {
     zerarLimite();
     const burger = await criarProduto({ name: 'Preço fixo' });

@@ -754,6 +754,12 @@ catálogo do painel precisa saber:
 
 - Uma consulta só para as quatro telas: `useCatalogo`, em
   `components/loja/catalogo.ts`.
+- Em **Produtos → Organizar categorias**, a loja pode pausar e retomar uma
+  categoria ou um produto. A lista de Produtos indica pausas herdadas da
+  categoria e de componentes de combos. A retomada respeita a situação
+  individual dos produtos. A publicação exige a migration aditiva
+  `20261217112242_pause_store_categories` antes da API nova. Até essa publicação,
+  o Company mantém a pausa individual e deixa a pausa de categoria oculta.
 - Organizar grava cada mudança na hora e muda a tela antes da resposta. As
   gravações correm numa fila (`scope` do TanStack Query, em
   `useFilaDoCatalogo`): em paralelo, cliques seguidos em "subir" podiam chegar

@@ -22,6 +22,8 @@ export type StoreProductKind = 'PRODUCT' | 'COMBO';
 export interface StoreCategory {
   id: string;
   name: string;
+  /** Oculta a seção da loja sem mudar a situação dos produtos. */
+  paused: boolean;
 }
 
 export interface StoreProductSize {
