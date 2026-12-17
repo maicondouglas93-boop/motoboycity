@@ -2691,6 +2691,12 @@ enum StorePrintJobTrigger {
   MANUAL
 }
 
+enum StorePrintDocumentType {
+  ORDER
+  TEST
+  CASH_CLOSING
+}
+
 /// Preferências de impressão automática da loja online em impressora térmica 80 mm.
 /// Ausência de linha equivale a impressão automática desligada (1 via, AO_CHEGAR).
 model StorePrintSettings {
@@ -2736,27 +2742,30 @@ model StorePrintAgent {
   @@map("store_print_agents")
 }
 
-/// Fila persistida de comandas a imprimir no computador da loja.
+/// Fila persistida de documentos a imprimir no computador da loja (comandas, teste e fechamento de caixa).
 /// `idempotencyKey` impede impressão duplicada em reconexões ou replay de webhook.
 model StorePrintJob {
-  id               String               @id @default(uuid())
+  id               String                 @id @default(uuid())
   companyId        String
-  storeOrderId     String
-  orderNumber      Int
+  documentType     StorePrintDocumentType @default(ORDER)
+  storeOrderId     String?
+  orderNumber      Int?
+  /// Rótulo legível exibido no histórico quando não é comanda (ex.: "Fechamento de caixa · Hoje").
+  label            String?                @db.VarChar(120)
   trigger          StorePrintJobTrigger
-  status           StorePrintJobStatus  @default(PENDING)
-  idempotencyKey   String               @db.VarChar(128)
-  copies           Int                  @default(1)
-  /// Snapshot JSON (`PayloadComandaImpressao`) pronto para renderizar na impressora.
+  status           StorePrintJobStatus    @default(PENDING)
+  idempotencyKey   String                 @db.VarChar(128)
+  copies           Int                    @default(1)
+  /// Snapshot JSON (`PayloadJobImpressao`) pronto para renderizar na impressora.
   payload          Json
   claimedByAgentId String?
   claimedAt        DateTime?
   printedAt        DateTime?
-  attempts         Int                  @default(0)
-  lastError        String?              @db.VarChar(300)
+  attempts         Int                    @default(0)
+  lastError        String?                @db.VarChar(300)
 
   company        Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  storeOrder     StoreOrder       @relation(fields: [storeOrderId], references: [id], onDelete: Cascade)
+  storeOrder     StoreOrder?      @relation(fields: [storeOrderId], references: [id], onDelete: Cascade)
   claimedByAgent StorePrintAgent? @relation("StorePrintJobClaimedBy", fields: [claimedByAgentId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())

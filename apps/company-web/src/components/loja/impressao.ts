@@ -72,6 +72,34 @@ export function useEnviarPedidoImpressora() {
   });
 }
 
+export function useEnviarTesteImpressora() {
+  const token = session.getToken();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => companyStorePrintingApi.enqueueTestPrint(token as string),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: CHAVE_DA_IMPRESSAO });
+    },
+  });
+}
+
+export function versaoDesatualizada(
+  atual: string | null | undefined,
+  maisRecente: string | null | undefined,
+): boolean {
+  if (!atual || !maisRecente) return false;
+  const parse = (v: string): [number, number, number] | null => {
+    const m = v.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  const a = parse(atual);
+  const b = parse(maisRecente);
+  if (!a || !b) return false;
+  if (a[0] !== b[0]) return a[0] < b[0];
+  if (a[1] !== b[1]) return a[1] < b[1];
+  return a[2] < b[2];
+}
+
 export function rotuloModoImpressora(modo: ModoImpressora | null): string {
   if (modo === 'WINDOWS_RAW') return 'USB / Spooler Windows (ESC/POS)';
   if (modo === 'NETWORK_TCP') return 'Rede TCP/IP (porta 9100)';

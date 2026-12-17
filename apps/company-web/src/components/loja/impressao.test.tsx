@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   issueAgentKey: vi.fn(),
   revokeAgentKey: vi.fn(),
   enqueueOrderPrint: vi.fn(),
+  enqueueTestPrint: vi.fn(),
 }));
 
 vi.mock('@/lib/api-client', () => ({
@@ -19,6 +20,7 @@ vi.mock('@/lib/api-client', () => ({
     issueAgentKey: mocks.issueAgentKey,
     revokeAgentKey: mocks.revokeAgentKey,
     enqueueOrderPrint: mocks.enqueueOrderPrint,
+    enqueueTestPrint: mocks.enqueueTestPrint,
   },
 }));
 
@@ -33,6 +35,9 @@ function resumoExemplo(overrides: Partial<ResumoImpressaoLoja> = {}): ResumoImpr
     },
     agent: null,
     recentJobs: [],
+    latestAgentVersion: '1.1.0',
+    installerDownloadUrl:
+      'https://github.com/maicondouglas93-boop/motoboycity/releases/latest/download/MOTOboyCity-Impressao-Setup.exe',
     ...overrides,
   };
 }
@@ -54,7 +59,7 @@ describe('LojaImpressaoPage', () => {
     window.localStorage.setItem('motoboycity.accessToken', 'token');
   });
 
-  it('mostra status do agente, salva configuração de impressão e gera chave exibida uma única vez', async () => {
+  it('mostra botão de download, salva configuração de impressão e gera chave exibida uma única vez', async () => {
     const inicial = resumoExemplo();
     mocks.overview.mockResolvedValue(inicial);
     mocks.updateConfig.mockResolvedValue({
@@ -83,6 +88,11 @@ describe('LojaImpressaoPage', () => {
     renderizar();
 
     expect(await screen.findByText(/Nenhum programa pareado ainda/i)).toBeInTheDocument();
+    const linkDownload = screen.getByRole('link', { name: /Baixar instalador Windows v1\.1\.0/i });
+    expect(linkDownload).toHaveAttribute(
+      'href',
+      expect.stringContaining('MOTOboyCity-Impressao-Setup.exe'),
+    );
 
     fireEvent.click(screen.getByRole('checkbox', { name: /Ativar impressão automática/i }));
     fireEvent.click(screen.getByLabelText(/Somente ao aceitar o pedido/i));
@@ -109,7 +119,7 @@ describe('LojaImpressaoPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('mostra agente online e permite reimprimir um job com falha', async () => {
+  it('avisa quando o programa está desatualizado, envia teste remoto e reimprime pedido com falha', async () => {
     mocks.overview.mockResolvedValue(
       resumoExemplo({
         agent: {
@@ -127,8 +137,10 @@ describe('LojaImpressaoPage', () => {
         recentJobs: [
           {
             id: 'job-1',
+            documentType: 'ORDER',
             storeOrderId: 'order-99',
             orderNumber: 99,
+            label: null,
             trigger: 'AUTO_ON_ARRIVAL',
             status: 'FAILED',
             copies: 1,
@@ -138,13 +150,30 @@ describe('LojaImpressaoPage', () => {
             printedAt: null,
             createdAt: '2026-12-17T15:04:00.000Z',
           },
+          {
+            id: 'job-close-1',
+            documentType: 'CASH_CLOSING',
+            storeOrderId: null,
+            orderNumber: null,
+            label: 'Fechamento de caixa · Hoje',
+            trigger: 'MANUAL',
+            status: 'PRINTED',
+            copies: 1,
+            attempts: 1,
+            lastError: null,
+            claimedAt: '2026-12-17T15:06:00.000Z',
+            printedAt: '2026-12-17T15:06:02.000Z',
+            createdAt: '2026-12-17T15:05:50.000Z',
+          },
         ],
       }),
     );
     mocks.enqueueOrderPrint.mockResolvedValue({
       id: 'job-2',
+      documentType: 'ORDER',
       storeOrderId: 'order-99',
       orderNumber: 99,
+      label: null,
       trigger: 'MANUAL',
       status: 'PENDING',
       copies: 1,
@@ -154,13 +183,36 @@ describe('LojaImpressaoPage', () => {
       printedAt: null,
       createdAt: '2026-12-17T15:11:00.000Z',
     });
+    mocks.enqueueTestPrint.mockResolvedValue({
+      id: 'job-test-1',
+      documentType: 'TEST',
+      storeOrderId: null,
+      orderNumber: null,
+      label: 'Teste de impressão (painel web)',
+      trigger: 'MANUAL',
+      status: 'PENDING',
+      copies: 1,
+      attempts: 0,
+      lastError: null,
+      claimedAt: null,
+      printedAt: null,
+      createdAt: '2026-12-17T15:12:00.000Z',
+    });
 
     renderizar();
 
     expect(await screen.findByText('Online')).toBeInTheDocument();
+    expect(screen.getByText(/Nova versão v1\.1\.0 disponível/i)).toBeInTheDocument();
     expect(screen.getByText('Elgin i9')).toBeInTheDocument();
     expect(screen.getByText('Pedido #99')).toBeInTheDocument();
+    expect(screen.getByText('Fechamento de caixa · Hoje')).toBeInTheDocument();
     expect(screen.getByText(/Impressora desligada/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Enviar teste de impressão/i }));
+    await waitFor(() => expect(mocks.enqueueTestPrint).toHaveBeenCalledWith('token'));
+    expect(
+      await screen.findByText(/Teste enviado para a fila da impressora/i),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Reimprimir/i }));
 

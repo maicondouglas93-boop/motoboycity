@@ -1,26 +1,32 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import type {
   ConfiguracaoImpressaoLoja,
   JobImpressaoLoja,
   NovaChaveAgenteImpressao,
+  ResumoImpressaoLoja,
   StatusJobImpressao,
 } from '@motoboycity/types';
 import {
+  AlertTriangle,
   Check,
   Copy,
+  Download,
   KeyRound,
   Monitor,
   Printer,
+  ReceiptText,
   RefreshCw,
   RotateCcw,
+  Send,
   Trash2,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -29,10 +35,12 @@ import { mensagemDoErro } from '@/components/loja/catalogo';
 import {
   rotuloModoImpressora,
   useEnviarPedidoImpressora,
+  useEnviarTesteImpressora,
   useGerarChaveImpressao,
   useImpressaoDaLoja,
   useRevogarChaveImpressao,
   useSalvarConfigImpressao,
+  versaoDesatualizada,
 } from '@/components/loja/impressao';
 import { mesmoConteudo } from '@/components/loja/operacao';
 
@@ -99,7 +107,7 @@ export default function LojaImpressaoPage() {
       {resumo && (
         <>
           <CartaoStatusAgente
-            agent={resumo.agent}
+            resumo={resumo}
             atualizando={consulta.isFetching}
             onAtualizar={() => void consulta.refetch()}
           />
@@ -120,14 +128,21 @@ export default function LojaImpressaoPage() {
 }
 
 function CartaoStatusAgente({
-  agent,
+  resumo,
   atualizando,
   onAtualizar,
 }: {
-  agent: NonNullable<ReturnType<typeof useImpressaoDaLoja>['data']>['agent'];
+  resumo: ResumoImpressaoLoja;
   atualizando: boolean;
   onAtualizar: () => void;
 }) {
+  const { agent, latestAgentVersion, installerDownloadUrl } = resumo;
+  const enviarTeste = useEnviarTesteImpressora();
+  const [testeEnviado, setTesteEnviado] = useState(false);
+  const precisaAtualizar = Boolean(
+    agent && versaoDesatualizada(agent.appVersion, latestAgentVersion),
+  );
+
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
@@ -140,11 +155,11 @@ function CartaoStatusAgente({
           Atualizar
         </Button>
       </CardHeader>
-      <CardContent className="space-y-2 text-sm">
+      <CardContent className="space-y-4 text-sm">
         {!agent ? (
           <p className="text-muted-foreground">
-            Nenhum programa pareado ainda. Gere uma chave abaixo e cole no aplicativo{' '}
-            <strong>MOTOboyCity Impressão</strong> instalado no Windows da loja.
+            Nenhum programa pareado ainda. Baixe o instalador abaixo, gere uma chave e cole no
+            aplicativo <strong>MOTOboyCity Impressão</strong> instalado no Windows da loja.
           </p>
         ) : (
           <div className="space-y-2">
@@ -186,10 +201,76 @@ function CartaoStatusAgente({
               </div>
               <div>
                 <dt className="inline font-medium text-foreground">Versão: </dt>
-                <dd className="inline">{agent.appVersion ?? '—'}</dd>
+                <dd className="inline">
+                  {agent.appVersion ? `v${agent.appVersion}` : '—'}
+                </dd>
               </div>
             </dl>
           </div>
+        )}
+
+        {precisaAtualizar && (
+          <div
+            role="status"
+            className="flex items-start gap-2.5 rounded-lg border border-warning/40 bg-warning-soft/50 p-3 text-xs"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="font-semibold text-foreground">
+                Nova versão v{latestAgentVersion} disponível (este computador usa v{agent?.appVersion})
+              </p>
+              <p className="text-muted-foreground">
+                Atualize o programa para liberar a detecção aprimorada de impressoras Windows, teste
+                remoto de impressão e fechamento de caixa na térmica 80 mm.
+              </p>
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+          {installerDownloadUrl && (
+            <a
+              href={installerDownloadUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonVariants({ variant: !agent || precisaAtualizar ? 'default' : 'outline', size: 'sm' })}
+            >
+              <Download className="size-4" aria-hidden="true" />
+              {precisaAtualizar
+                ? `Baixar atualização v${latestAgentVersion} (Windows)`
+                : `Baixar instalador Windows v${latestAgentVersion} (.exe)`}
+            </a>
+          )}
+
+          {agent && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={enviarTeste.isPending}
+              onClick={() => {
+                setTesteEnviado(false);
+                enviarTeste.mutate(undefined, {
+                  onSuccess: () => setTesteEnviado(true),
+                });
+              }}
+            >
+              <Send className="size-4" aria-hidden="true" />
+              {enviarTeste.isPending ? 'Enviando teste...' : 'Enviar teste de impressão'}
+            </Button>
+          )}
+        </div>
+
+        {testeEnviado && (
+          <p role="status" className="text-xs font-medium text-success">
+            Teste enviado para a fila da impressora! Confira a impressão na térmica da loja.
+          </p>
+        )}
+
+        {enviarTeste.isError && (
+          <p role="alert" className="text-xs text-destructive">
+            {mensagemDoErro(enviarTeste.error, 'Não foi possível enviar o teste de impressão.')}
+          </p>
         )}
       </CardContent>
     </Card>
@@ -498,8 +579,15 @@ function CartaoPareamento({ temAgenteAtivo }: { temAgenteAtivo: boolean }) {
   );
 }
 
+function tituloDoJob(job: JobImpressaoLoja): string {
+  if (job.documentType === 'TEST') return job.label || 'Teste de impressão';
+  if (job.documentType === 'CASH_CLOSING') return job.label || 'Fechamento de caixa';
+  return job.orderNumber !== null ? `Pedido #${job.orderNumber}` : job.label || 'Documento';
+}
+
 function CartaoUltimasImpressoes({ jobs }: { jobs: JobImpressaoLoja[] }) {
   const reimprimir = useEnviarPedidoImpressora();
+  const testarNovamente = useEnviarTesteImpressora();
   const [ultimoEnviado, setUltimoEnviado] = useState<string | null>(null);
 
   return (
@@ -524,7 +612,7 @@ function CartaoUltimasImpressoes({ jobs }: { jobs: JobImpressaoLoja[] }) {
                 >
                   <div className="space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold">Pedido #{job.orderNumber}</span>
+                      <span className="font-semibold">{tituloDoJob(job)}</span>
                       <Badge className={info.classe}>{info.texto}</Badge>
                       <span className="text-xs text-muted-foreground">
                         {TRIGGER_JOB_LABEL[job.trigger]} · {job.copies}{' '}
@@ -539,32 +627,60 @@ function CartaoUltimasImpressoes({ jobs }: { jobs: JobImpressaoLoja[] }) {
                       <p className="text-xs text-destructive">Erro: {job.lastError}</p>
                     )}
                   </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={reimprimir.isPending}
-                    onClick={() =>
-                      reimprimir.mutate(
-                        { orderId: job.storeOrderId },
-                        {
+                  {job.documentType === 'ORDER' && job.storeOrderId ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={reimprimir.isPending}
+                      onClick={() =>
+                        reimprimir.mutate(
+                          { orderId: job.storeOrderId as string },
+                          {
+                            onSuccess: () => setUltimoEnviado(job.id),
+                          },
+                        )
+                      }
+                    >
+                      <RotateCcw className="size-3.5" aria-hidden="true" />
+                      {ultimoEnviado === job.id ? 'Reenviado' : 'Reimprimir'}
+                    </Button>
+                  ) : job.documentType === 'TEST' ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={testarNovamente.isPending}
+                      onClick={() =>
+                        testarNovamente.mutate(undefined, {
                           onSuccess: () => setUltimoEnviado(job.id),
-                        },
-                      )
-                    }
-                  >
-                    <RotateCcw className="size-3.5" aria-hidden="true" />
-                    {ultimoEnviado === job.id ? 'Reenviado' : 'Reimprimir'}
-                  </Button>
+                        })
+                      }
+                    >
+                      <Send className="size-3.5" aria-hidden="true" />
+                      {ultimoEnviado === job.id ? 'Enviado' : 'Testar novamente'}
+                    </Button>
+                  ) : (
+                    <Link
+                      href="/loja/caixa"
+                      className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                    >
+                      <ReceiptText className="size-3.5" aria-hidden="true" />
+                      Abrir caixa
+                    </Link>
+                  )}
                 </div>
               );
             })}
           </div>
         )}
 
-        {reimprimir.isError && (
+        {(reimprimir.isError || testarNovamente.isError) && (
           <p className="text-xs text-destructive" role="alert">
-            {mensagemDoErro(reimprimir.error, 'Não foi possível reenviar a comanda para impressão.')}
+            {mensagemDoErro(
+              reimprimir.error ?? testarNovamente.error,
+              'Não foi possível reenviar o documento para impressão.',
+            )}
           </p>
         )}
       </CardContent>

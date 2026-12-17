@@ -10,6 +10,7 @@ import {
   Megaphone,
   Package,
   Printer,
+  ReceiptText,
   Settings,
   ShoppingBag,
   ShoppingCart,
@@ -33,6 +34,7 @@ import { ControleDoStatus } from '@/components/loja/controle-do-status';
 const ITENS = [
   { href: '/loja/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/loja/vendas', label: 'Vendas', icon: ShoppingCart },
+  { href: '/loja/caixa', label: 'Fechamento de caixa', icon: ReceiptText },
   { href: '/loja/produtos', label: 'Produtos', icon: Package },
   { href: '/loja/marketing', label: 'Marketing', icon: Megaphone },
   { href: '/loja/horarios', label: 'Horários', icon: Clock },

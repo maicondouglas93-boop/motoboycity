@@ -32,6 +32,13 @@ function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
 
+function describeJob(job: JobImpressaoParaAgente): string {
+  const docType = job.documentType ?? job.payload?.documentType ?? 'ORDER';
+  if (docType === 'TEST') return job.label || 'Teste de impressão';
+  if (docType === 'CASH_CLOSING') return job.label || 'Fechamento de caixa';
+  return job.orderNumber !== null ? `Pedido #${job.orderNumber}` : job.label || `Job ${job.id}`;
+}
+
 export class PrintAgentClient {
   private config: AgentLocalConfig | null = null;
   private socket: Socket | null = null;
@@ -265,7 +272,7 @@ export class PrintAgentClient {
 
     socket.on('store-print:job', (job: JobImpressaoParaAgente) => {
       if (this.stopped || !this.config || this.config.paused) return;
-      this.log('info', `Comanda recebida em tempo real: Pedido #${job.orderNumber}.`);
+      this.log('info', `Documento recebido em tempo real: ${describeJob(job)}.`);
       this.enqueueJob(job);
     });
 
@@ -315,12 +322,12 @@ export class PrintAgentClient {
       }
       this.knownJobIds.delete(job.id);
       const message = error instanceof Error ? error.message : String(error);
-      this.log('warn', `Não foi possível reivindicar pedido #${job.orderNumber}: ${message}`);
+      this.log('warn', `Não foi possível reivindicar ${describeJob(job)}: ${message}`);
       return;
     }
 
     try {
-      await this.options.dispatcher.printOrder(claimed.payload, this.config);
+      await this.options.dispatcher.printJob(claimed, this.config);
       await this.requestJson(
         base,
         key,
@@ -334,16 +341,18 @@ export class PrintAgentClient {
       });
       this.log(
         'success',
-        `Pedido #${claimed.orderNumber} impresso (${claimed.copies} ${claimed.copies === 1 ? 'via' : 'vias'}).`,
+        `${describeJob(claimed)} impresso (${claimed.copies} ${claimed.copies === 1 ? 'via' : 'vias'}).`,
       );
-      this.options.onOrderPrinted?.(claimed.orderNumber);
+      if (claimed.orderNumber !== null) {
+        this.options.onOrderPrinted?.(claimed.orderNumber);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.updateStatus({
         failedCount: this.status.failedCount + 1,
         lastError: message,
       });
-      this.log('error', `Erro ao imprimir pedido #${claimed.orderNumber}: ${message}`);
+      this.log('error', `Erro ao imprimir ${describeJob(claimed)}: ${message}`);
       await this.requestJson(
         base,
         key,

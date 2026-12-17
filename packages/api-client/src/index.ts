@@ -43,6 +43,7 @@ export * from './company-store-settings';
 export * from './company-store-operation';
 export * from './company-store-orders';
 export * from './company-store-printing';
+export * from './company-store-cash-closing';
 export * from './company-store-dashboard';
 export * from './public-store';
 export * from './public-store-orders';

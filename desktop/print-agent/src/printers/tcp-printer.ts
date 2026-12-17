@@ -1,4 +1,65 @@
 import net from 'node:net';
+import os from 'node:os';
+
+function probeTcpPort(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(ok);
+    };
+    const socket = net.createConnection({ host, port });
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => done(true));
+    socket.once('timeout', () => done(false));
+    socket.once('error', () => done(false));
+  });
+}
+
+/**
+ * Procura impressoras térmicas na rede local (sub-redes IPv4 privadas do computador)
+ * escutando na porta TCP informada (padrão 9100).
+ */
+export async function discoverNetworkPrinters(port = 9100, timeoutMs = 450): Promise<string[]> {
+  const ifaces = os.networkInterfaces();
+  const prefixes = new Set<string>();
+  const localIps = new Set<string>();
+
+  for (const entries of Object.values(ifaces)) {
+    for (const info of entries ?? []) {
+      if (info.family !== 'IPv4' || info.internal) continue;
+      localIps.add(info.address);
+      const parts = info.address.split('.');
+      if (parts.length === 4) {
+        prefixes.add(`${parts[0]}.${parts[1]}.${parts[2]}`);
+      }
+    }
+  }
+
+  const candidates: string[] = [];
+  for (const prefix of prefixes) {
+    for (let host = 1; host <= 254; host += 1) {
+      const ip = `${prefix}.${host}`;
+      if (!localIps.has(ip)) candidates.push(ip);
+    }
+  }
+
+  const found: string[] = [];
+  const batchSize = 48;
+  for (let i = 0; i < candidates.length; i += batchSize) {
+    const slice = candidates.slice(i, i + batchSize);
+    const results = await Promise.all(
+      slice.map(async (ip) => ((await probeTcpPort(ip, port, timeoutMs)) ? ip : null)),
+    );
+    for (const ip of results) {
+      if (ip) found.push(ip);
+    }
+  }
+
+  return found;
+}
 
 /**
  * Envia bytes ESC/POS diretamente para uma impressora térmica de rede (TCP/IP, porta padrão 9100).

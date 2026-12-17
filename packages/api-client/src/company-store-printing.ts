@@ -67,6 +67,16 @@ export function createCompanyStorePrintingApi({ baseUrl }: CompanyStorePrintingA
       await semCorpoOuErro(response);
     },
 
+    async enqueueTestPrint(accessToken: string): Promise<JobImpressaoLoja> {
+      const response = await apiFetch(`${base}/test`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+      return parseJsonOrThrow<JobImpressaoLoja>(response);
+    },
+
     async enqueueOrderPrint(
       accessToken: string,
       storeOrderId: string,

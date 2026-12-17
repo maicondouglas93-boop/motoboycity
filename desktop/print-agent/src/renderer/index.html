@@ -90,16 +90,29 @@
               Atualizar lista
             </button>
           </div>
+          <input
+            id="printer-name-manual"
+            type="text"
+            placeholder="Ou digite o nome exato da impressora no Windows (ex.: Elgin i9)"
+          />
         </div>
 
-        <div id="tcp-printer-group" class="field-row hidden">
-          <div class="field flex-2">
-            <label for="network-host">IP da impressora na rede</label>
-            <input id="network-host" type="text" placeholder="Ex.: 192.168.1.200" />
+        <div id="tcp-printer-group" class="field hidden">
+          <div class="field-row">
+            <div class="field flex-2">
+              <label for="network-host">IP da impressora na rede</label>
+              <input id="network-host" type="text" placeholder="Ex.: 192.168.1.200" />
+            </div>
+            <div class="field flex-1">
+              <label for="network-port">Porta TCP</label>
+              <input id="network-port" type="number" min="1" max="65535" value="9100" />
+            </div>
           </div>
-          <div class="field flex-1">
-            <label for="network-port">Porta TCP</label>
-            <input id="network-port" type="number" min="1" max="65535" value="9100" />
+          <div class="actions">
+            <button type="button" id="btn-discover-network" class="btn btn-secondary">
+              Procurar na rede (porta 9100)
+            </button>
+            <span id="network-feedback" class="inline-feedback"></span>
           </div>
         </div>
 

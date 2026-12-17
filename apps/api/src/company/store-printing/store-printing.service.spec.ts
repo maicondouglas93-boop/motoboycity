@@ -11,7 +11,12 @@ import {
   generateStorePrintAgentKey,
   verifyStorePrintAgentKeyHash,
 } from './store-print-key.util';
-import { CONFIGURACAO_IMPRESSAO_INICIAL, StorePrintingService } from './store-printing.service';
+import {
+  CONFIGURACAO_IMPRESSAO_INICIAL,
+  LATEST_PRINT_AGENT_VERSION,
+  StorePrintingService,
+  isSemverAtLeast,
+} from './store-printing.service';
 
 const COMPANY_ID = 'company-1';
 const USER = { id: 'user-1', type: 'COMPANY_MEMBER' } as User;
@@ -416,5 +421,104 @@ describe('StorePrintingService', () => {
     });
     expect(failed.status).toBe('FAILED');
     expect(failed.lastError).toBe('Impressora sem papel');
+  });
+
+  it('overview informa latestAgentVersion e URL padrão de download do instalador', async () => {
+    prisma.storePrintSettings.findUnique.mockResolvedValue(null);
+    prisma.storePrintAgent.findFirst.mockResolvedValue(null);
+    prisma.storePrintJob.findMany.mockResolvedValue([]);
+
+    const resumo = await service.overview(USER);
+    expect(resumo.latestAgentVersion).toBe(LATEST_PRINT_AGENT_VERSION);
+    expect(resumo.installerDownloadUrl).toContain('MOTOboyCity-Impressao-Setup.exe');
+  });
+
+  it('enqueueTestPrint exige agente pareado e versão compatível (>= 1.1.0)', async () => {
+    prisma.storePrintAgent.findFirst.mockResolvedValueOnce(null);
+    await expect(service.enqueueTestPrint(USER)).rejects.toThrow(ConflictException);
+
+    prisma.storePrintAgent.findFirst.mockResolvedValueOnce({
+      id: 'agent-old',
+      appVersion: '1.0.1',
+    });
+    await expect(service.enqueueTestPrint(USER)).rejects.toThrow(/1\.0\.1/);
+
+    const now = new Date('2026-12-17T16:00:00.000Z');
+    prisma.storePrintAgent.findFirst.mockResolvedValueOnce({
+      id: 'agent-new',
+      appVersion: '1.1.0',
+    });
+    prisma.storePrintSettings.findUnique.mockResolvedValueOnce({
+      enabled: true,
+      trigger: 'AO_CHEGAR',
+      copies: 2,
+      autoCut: true,
+      beepOnPrint: true,
+    });
+    prisma.storePrintJob.create.mockImplementationOnce(
+      ({ data }: { data: Record<string, unknown> }) =>
+        Promise.resolve({
+          id: 'job-test-1',
+          companyId: COMPANY_ID,
+          documentType: data['documentType'],
+          storeOrderId: data['storeOrderId'],
+          orderNumber: data['orderNumber'],
+          label: data['label'],
+          trigger: data['trigger'],
+          status: 'PENDING',
+          copies: data['copies'],
+          attempts: 0,
+          lastError: null,
+          claimedAt: null,
+          printedAt: null,
+          createdAt: now,
+          payload: data['payload'],
+        }),
+    );
+
+    const job = await service.enqueueTestPrint(USER);
+    expect(job.documentType).toBe('TEST');
+    expect(job.storeOrderId).toBeNull();
+    expect(job.orderNumber).toBeNull();
+    expect(job.copies).toBe(1);
+    expect(realtime.emitStorePrintJob).toHaveBeenCalledWith(
+      COMPANY_ID,
+      expect.objectContaining({ id: 'job-test-1', documentType: 'TEST' }),
+    );
+  });
+
+  it('listPendingJobsForAgent filtra documentos não-ORDER para agentes legados (< 1.1.0)', async () => {
+    const agent: AuthenticatedPrintAgent = {
+      id: 'agent-1',
+      companyId: COMPANY_ID,
+      keyPrefix: '12345678',
+      name: 'Caixa',
+    };
+    prisma.storePrintAgent.findUnique.mockResolvedValueOnce({ appVersion: '1.0.0' });
+    prisma.storePrintJob.findMany.mockResolvedValueOnce([]);
+
+    await service.listPendingJobsForAgent(agent);
+    expect(prisma.storePrintJob.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ documentType: 'ORDER' }),
+      }),
+    );
+
+    prisma.storePrintAgent.findUnique.mockResolvedValueOnce({ appVersion: '1.1.0' });
+    prisma.storePrintJob.findMany.mockResolvedValueOnce([]);
+    await service.listPendingJobsForAgent(agent);
+    const secondCallArgs = prisma.storePrintJob.findMany.mock.calls[1]?.[0] as {
+      where: Record<string, unknown>;
+    };
+    expect(secondCallArgs.where['documentType']).toBeUndefined();
+  });
+
+  it('isSemverAtLeast compara versões corretamente', () => {
+    expect(isSemverAtLeast('1.1.0', '1.1.0')).toBe(true);
+    expect(isSemverAtLeast('1.2.0', '1.1.0')).toBe(true);
+    expect(isSemverAtLeast('2.0.0', '1.1.0')).toBe(true);
+    expect(isSemverAtLeast('1.0.1', '1.1.0')).toBe(false);
+    expect(isSemverAtLeast('1.0.0', '1.1.0')).toBe(false);
+    expect(isSemverAtLeast(null, '1.1.0')).toBe(false);
   });
 });

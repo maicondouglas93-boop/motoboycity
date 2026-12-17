@@ -22,5 +22,6 @@ export * from './store-marketing.js';
 export * from './store-order.js';
 export * from './store-asaas.js';
 export * from './store-printing.js';
+export * from './store-cash-closing.js';
 export * from './store-dashboard.js';
 export * from './partner-api.js';

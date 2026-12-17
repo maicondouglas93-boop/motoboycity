@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Post, Put, UseGuards } from '@nestjs/common';
 import type {
   ConfiguracaoImpressaoLoja,
+  JobImpressaoLoja,
   NovaChaveAgenteImpressao,
   ResumoImpressaoLoja,
 } from '@motoboycity/types';
@@ -47,5 +48,11 @@ export class CompanyStorePrintingController {
   @HttpCode(204)
   async revokeAgentKey(@CurrentUser() user: User): Promise<void> {
     await this.storePrintingService.revokeAgentKey(user);
+  }
+
+  @Post('test')
+  @HttpCode(201)
+  enqueueTestPrint(@CurrentUser() user: User): Promise<JobImpressaoLoja> {
+    return this.storePrintingService.enqueueTestPrint(user);
   }
 }

@@ -9,6 +9,7 @@ export interface PrintAgentBridge {
     printers: string[];
   }>;
   listPrinters(): Promise<string[]>;
+  discoverNetworkPrinters(port?: number): Promise<string[]>;
   saveConfig(config: AgentLocalConfig): Promise<{ ok: true }>;
   testConnection(params: { apiUrl: string; agentKey: string }): Promise<{
     ok: boolean;
@@ -26,6 +27,8 @@ export interface PrintAgentBridge {
 const bridge: PrintAgentBridge = {
   getState: () => ipcRenderer.invoke('print-agent:get-state'),
   listPrinters: () => ipcRenderer.invoke('print-agent:list-printers'),
+  discoverNetworkPrinters: (port) =>
+    ipcRenderer.invoke('print-agent:discover-network-printers', port),
   saveConfig: (config) => ipcRenderer.invoke('print-agent:save-config', config),
   testConnection: (params) => ipcRenderer.invoke('print-agent:test-connection', params),
   testPrint: (config) => ipcRenderer.invoke('print-agent:test-print', config),

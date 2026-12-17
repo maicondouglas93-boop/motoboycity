@@ -16,6 +16,7 @@ import {
   Power,
   Plus,
   Printer,
+  ReceiptText,
   Store,
   Timer,
   Volume2,
@@ -149,9 +150,14 @@ export default function LojaVendasPage() {
               : '.'}
           </p>
         </div>
-        <Link href="/loja/vendas/novo" className={buttonVariants()}>
-          <Plus className="size-4" aria-hidden="true" /> Lançar pedido avulso
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/loja/caixa" className={buttonVariants({ variant: 'outline' })}>
+            <ReceiptText className="size-4" aria-hidden="true" /> Fechamento de caixa
+          </Link>
+          <Link href="/loja/vendas/novo" className={buttonVariants()}>
+            <Plus className="size-4" aria-hidden="true" /> Lançar pedido avulso
+          </Link>
+        </div>
       </header>
 
       <PedidosPelaPagina />

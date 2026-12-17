@@ -8,12 +8,16 @@ import {
 import { randomUUID } from 'node:crypto';
 import type {
   ConfiguracaoImpressaoLoja,
+  FechamentoDeCaixaLoja,
   IdentidadeAgenteImpressao,
   JobImpressaoLoja,
   JobImpressaoParaAgente,
   ModoImpressora,
   NovaChaveAgenteImpressao,
   PayloadComandaImpressao,
+  PayloadFechamentoCaixaImpressao,
+  PayloadJobImpressao,
+  PayloadTesteImpressao,
   PedidoDaLoja,
   ResumoImpressaoLoja,
   StatusAgenteImpressao,
@@ -37,6 +41,13 @@ import { StoreCatalogService } from '../store-catalog/store-catalog.service';
 import type { AuthenticatedPrintAgent } from './store-print-agent.guard';
 import { generateStorePrintAgentKey } from './store-print-key.util';
 
+/** Versão mais recente publicada do programa Windows `MOTOboyCity Impressão`. */
+export const LATEST_PRINT_AGENT_VERSION = '1.1.0';
+/** Versão mínima do agente capaz de imprimir documentos de teste e fechamento de caixa. */
+export const MIN_DOCUMENT_PRINT_AGENT_VERSION = '1.1.0';
+export const DEFAULT_PRINT_AGENT_DOWNLOAD_URL =
+  'https://github.com/maicondouglas93-boop/motoboycity/releases/latest/download/MOTOboyCity-Impressao-Setup.exe';
+
 export const CONFIGURACAO_IMPRESSAO_INICIAL: ConfiguracaoImpressaoLoja = {
   enabled: false,
   trigger: 'AO_CHEGAR',
@@ -52,6 +63,31 @@ const JOB_CLAIM_LEASE_MS = 90_000;
 /** Não imprime automaticamente pedidos antigos de mais de 2 horas após reconexão. */
 const PENDING_JOB_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const KEY_GENERATION_MAX_ATTEMPTS = 3;
+
+export function parseSemver(version: string | null | undefined): [number, number, number] | null {
+  if (!version) return null;
+  const match = version.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+export function isSemverAtLeast(
+  version: string | null | undefined,
+  minVersion: string,
+): boolean {
+  const current = parseSemver(version);
+  const minimum = parseSemver(minVersion);
+  if (!current || !minimum) return false;
+  if (current[0] !== minimum[0]) return current[0] > minimum[0];
+  if (current[1] !== minimum[1]) return current[1] > minimum[1];
+  return current[2] >= minimum[2];
+}
+
+function resolveInstallerDownloadUrl(): string | null {
+  const configured = process.env['STORE_PRINT_AGENT_DOWNLOAD_URL']?.trim();
+  if (configured === '') return null;
+  return configured || DEFAULT_PRINT_AGENT_DOWNLOAD_URL;
+}
 
 function isUniqueConstraintError(error: unknown): boolean {
   return (
@@ -104,8 +140,10 @@ function toAgentStatus(
 function toJobItem(row: StorePrintJob): JobImpressaoLoja {
   return {
     id: row.id,
-    storeOrderId: row.storeOrderId,
-    orderNumber: row.orderNumber,
+    documentType: row.documentType ?? 'ORDER',
+    storeOrderId: row.storeOrderId ?? null,
+    orderNumber: row.orderNumber ?? null,
+    label: row.label ?? null,
     trigger: row.trigger,
     status: row.status,
     copies: row.copies,
@@ -120,7 +158,7 @@ function toJobItem(row: StorePrintJob): JobImpressaoLoja {
 function toAgentJob(row: StorePrintJob): JobImpressaoParaAgente {
   return {
     ...toJobItem(row),
-    payload: row.payload as unknown as PayloadComandaImpressao,
+    payload: row.payload as unknown as PayloadJobImpressao,
   };
 }
 
@@ -157,6 +195,8 @@ export class StorePrintingService {
       config: toConfig(settings),
       agent: activeAgent ? toAgentStatus(activeAgent, socketConnected) : null,
       recentJobs: recentJobs.map(toJobItem),
+      latestAgentVersion: LATEST_PRINT_AGENT_VERSION,
+      installerDownloadUrl: resolveInstallerDownloadUrl(),
     };
   }
 
@@ -281,6 +321,7 @@ export class StorePrintingService {
       const trigger =
         settings.trigger === 'AO_CHEGAR' ? 'AUTO_ON_ARRIVAL' : 'AUTO_ON_ACCEPT';
       const payload: PayloadComandaImpressao = {
+        documentType: 'ORDER',
         storeName,
         copies: settings.copies,
         autoCut: settings.autoCut,
@@ -291,6 +332,7 @@ export class StorePrintingService {
       const created = await this.prisma.storePrintJob.create({
         data: {
           companyId,
+          documentType: 'ORDER',
           storeOrderId: order.id,
           orderNumber: order.numero,
           trigger,
@@ -334,6 +376,7 @@ export class StorePrintingService {
     const config = toConfig(settings);
     const copies = copiesOverride ?? config.copies;
     const payload: PayloadComandaImpressao = {
+      documentType: 'ORDER',
       storeName,
       copies,
       autoCut: config.autoCut,
@@ -344,6 +387,7 @@ export class StorePrintingService {
     const created = await this.prisma.storePrintJob.create({
       data: {
         companyId,
+        documentType: 'ORDER',
         storeOrderId: order.id,
         orderNumber: order.numero,
         trigger: 'MANUAL',
@@ -356,6 +400,110 @@ export class StorePrintingService {
 
     this.realtimeGateway?.emitStorePrintJob(companyId, toAgentJob(created));
     return toJobItem(created);
+  }
+
+  /** Envia uma página de teste remota direto do painel web para a impressora da loja. */
+  async enqueueTestPrint(user: User): Promise<JobImpressaoLoja> {
+    const companyId = await this.catalogo.resolveCompanyId(user);
+    await this.assertActiveAgentSupportsDocuments(companyId);
+
+    const [settings, storeName] = await Promise.all([
+      this.prisma.storePrintSettings.findUnique({ where: { companyId } }),
+      this.resolveStoreName(companyId),
+    ]);
+    const config = toConfig(settings);
+    const nowIso = new Date().toISOString();
+    const payload: PayloadTesteImpressao = {
+      documentType: 'TEST',
+      storeName,
+      copies: 1,
+      autoCut: config.autoCut,
+      beepOnPrint: config.beepOnPrint,
+      requestedAt: nowIso,
+      requestedBy: user.name?.trim() || user.email?.trim() || null,
+    };
+
+    const created = await this.prisma.storePrintJob.create({
+      data: {
+        companyId,
+        documentType: 'TEST',
+        storeOrderId: null,
+        orderNumber: null,
+        label: 'Teste de impressão (painel web)',
+        trigger: 'MANUAL',
+        status: 'PENDING',
+        idempotencyKey: `test:${randomUUID()}`,
+        copies: 1,
+        payload: payload as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    this.realtimeGateway?.emitStorePrintJob(companyId, toAgentJob(created));
+    return toJobItem(created);
+  }
+
+  /** Envia o fechamento de caixa (80 mm ESC/POS) para o programa Windows da loja. */
+  async enqueueCashClosingPrint(
+    companyId: string,
+    closing: FechamentoDeCaixaLoja,
+    copies = 1,
+  ): Promise<JobImpressaoLoja> {
+    await this.assertActiveAgentSupportsDocuments(companyId);
+
+    const settings = await this.prisma.storePrintSettings.findUnique({ where: { companyId } });
+    const config = toConfig(settings);
+    const normalizedCopies = Math.min(2, Math.max(1, Math.round(copies || 1)));
+    const payload: PayloadFechamentoCaixaImpressao = {
+      documentType: 'CASH_CLOSING',
+      storeName: closing.storeName,
+      copies: normalizedCopies,
+      autoCut: config.autoCut,
+      beepOnPrint: config.beepOnPrint,
+      generatedAt: closing.generatedAt,
+      closing,
+    };
+    const label = `Fechamento de caixa · ${closing.period.label}`.slice(0, 120);
+
+    const created = await this.prisma.storePrintJob.create({
+      data: {
+        companyId,
+        documentType: 'CASH_CLOSING',
+        storeOrderId: null,
+        orderNumber: null,
+        label,
+        trigger: 'MANUAL',
+        status: 'PENDING',
+        idempotencyKey: `cash-closing:${randomUUID()}`,
+        copies: normalizedCopies,
+        payload: payload as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    this.realtimeGateway?.emitStorePrintJob(companyId, toAgentJob(created));
+    return toJobItem(created);
+  }
+
+  private async assertActiveAgentSupportsDocuments(companyId: string): Promise<void> {
+    const activeAgent = await this.prisma.storePrintAgent.findFirst({
+      where: { companyId, status: 'ACTIVE' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, appVersion: true },
+    });
+
+    if (!activeAgent) {
+      throw new ConflictException(
+        'Nenhum programa MOTOboyCity Impressão pareado. Baixe o instalador e gere uma chave em Loja → Impressão.',
+      );
+    }
+
+    if (
+      activeAgent.appVersion &&
+      !isSemverAtLeast(activeAgent.appVersion, MIN_DOCUMENT_PRINT_AGENT_VERSION)
+    ) {
+      throw new ConflictException(
+        `O programa MOTOboyCity Impressão neste computador está na versão ${activeAgent.appVersion}. Atualize para a versão ${LATEST_PRINT_AGENT_VERSION} em Loja → Impressão para imprimir testes remotos e fechamento de caixa.`,
+      );
+    }
   }
 
   /** Expira jobs ainda pendentes de um pedido cancelado para evitar impressão tardia. */
@@ -410,10 +558,20 @@ export class StorePrintingService {
     const minCreatedAt = new Date(now - PENDING_JOB_MAX_AGE_MS);
     const staleClaimBefore = new Date(now - JOB_CLAIM_LEASE_MS);
 
+    const agentRow = await this.prisma.storePrintAgent.findUnique({
+      where: { id: agent.id },
+      select: { appVersion: true },
+    });
+    const isLegacyAgent = Boolean(
+      agentRow?.appVersion &&
+        !isSemverAtLeast(agentRow.appVersion, MIN_DOCUMENT_PRINT_AGENT_VERSION),
+    );
+
     const rows = await this.prisma.storePrintJob.findMany({
       where: {
         companyId: agent.companyId,
         createdAt: { gte: minCreatedAt },
+        ...(isLegacyAgent ? { documentType: 'ORDER' } : {}),
         OR: [
           { status: 'PENDING' },
           { status: 'CLAIMED', claimedAt: { lt: staleClaimBefore } },

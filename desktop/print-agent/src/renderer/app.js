@@ -12,10 +12,13 @@
     agentKey: document.getElementById('agent-key'),
     printerMode: document.getElementById('printer-mode'),
     printerName: document.getElementById('printer-name'),
+    printerNameManual: document.getElementById('printer-name-manual'),
     windowsPrinterGroup: document.getElementById('windows-printer-group'),
     tcpPrinterGroup: document.getElementById('tcp-printer-group'),
     networkHost: document.getElementById('network-host'),
     networkPort: document.getElementById('network-port'),
+    btnDiscoverNetwork: document.getElementById('btn-discover-network'),
+    networkFeedback: document.getElementById('network-feedback'),
     autoStart: document.getElementById('auto-start'),
     btnSync: document.getElementById('btn-sync'),
     btnPause: document.getElementById('btn-pause'),
@@ -62,6 +65,7 @@
       els.printerName.appendChild(opt);
     }
     els.printerName.value = selected || '';
+    els.printerNameManual.value = selected || '';
   }
 
   function renderStatus(status) {
@@ -114,11 +118,13 @@
   }
 
   function readFormConfig() {
+    const chosenPrinter =
+      (els.printerNameManual.value || '').trim() || (els.printerName.value || '').trim();
     return {
       apiUrl: els.apiUrl.value.trim(),
       agentKey: els.agentKey.value.trim(),
       printerMode: els.printerMode.value,
-      printerName: els.printerName.value,
+      printerName: chosenPrinter,
       networkHost: els.networkHost.value.trim(),
       networkPort: Number(els.networkPort.value) || 9100,
       autoStart: els.autoStart.checked,
@@ -159,10 +165,45 @@
 
   els.printerMode.addEventListener('change', updatePrinterModeVisibility);
 
+  els.printerName.addEventListener('change', () => {
+    if (els.printerName.value) {
+      els.printerNameManual.value = els.printerName.value;
+    }
+  });
+
   els.btnRefreshPrinters.addEventListener('click', async () => {
-    const selected = els.printerName.value;
+    const selected = els.printerNameManual.value.trim() || els.printerName.value;
     const printers = await api.listPrinters();
     renderPrinters(printers, selected);
+  });
+
+  els.btnDiscoverNetwork.addEventListener('click', async () => {
+    const port = Number(els.networkPort.value) || 9100;
+    els.btnDiscoverNetwork.disabled = true;
+    setFeedback(els.networkFeedback, `Procurando impressoras na porta ${port}...`, '');
+    try {
+      const ips = await api.discoverNetworkPrinters(port);
+      if (ips.length > 0) {
+        els.networkHost.value = ips[0];
+        setFeedback(
+          els.networkFeedback,
+          ips.length === 1
+            ? `Encontrada: ${ips[0]}`
+            : `Encontradas: ${ips.join(', ')} (primeira preenchida)`,
+          'ok',
+        );
+      } else {
+        setFeedback(
+          els.networkFeedback,
+          `Nenhuma impressora respondeu na porta ${port} nesta rede.`,
+          'err',
+        );
+      }
+    } catch (error) {
+      setFeedback(els.networkFeedback, String(error), 'err');
+    } finally {
+      els.btnDiscoverNetwork.disabled = false;
+    }
   });
 
   els.btnTestConn.addEventListener('click', async () => {

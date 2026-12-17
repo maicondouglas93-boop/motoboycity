@@ -64,13 +64,25 @@ function loadWinspool(): WinspoolBindings {
   return cachedBindings;
 }
 
-/** Lista os nomes das impressoras instaladas no Windows. */
+/** Lista os nomes das impressoras instaladas no Windows usando múltiplos fallbacks compatíveis. */
 export async function listWindowsPrinters(): Promise<string[]> {
   if (process.platform !== 'win32') return [];
-  try {
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      [
+
+  const commands: Array<{ bin: string; args: string[] }> = [
+    {
+      bin: 'powershell.exe',
+      args: [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-Command',
+        'Get-CimInstance -ClassName Win32_Printer | Select-Object -ExpandProperty Name',
+      ],
+    },
+    {
+      bin: 'powershell.exe',
+      args: [
         '-NoProfile',
         '-NonInteractive',
         '-WindowStyle',
@@ -78,15 +90,32 @@ export async function listWindowsPrinters(): Promise<string[]> {
         '-Command',
         'Get-Printer | Select-Object -ExpandProperty Name',
       ],
-      { timeout: 8_000, windowsHide: true },
-    );
-    return stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-  } catch {
-    return [];
+    },
+    {
+      bin: 'wmic.exe',
+      args: ['printer', 'get', 'name'],
+    },
+  ];
+
+  for (const cmd of commands) {
+    try {
+      const { stdout } = await execFileAsync(cmd.bin, cmd.args, {
+        timeout: 12_000,
+        windowsHide: true,
+      });
+      const names = stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => Boolean(line) && line.toLowerCase() !== 'name');
+      if (names.length > 0) {
+        return [...new Set(names)];
+      }
+    } catch {
+      // Tenta o próximo método
+    }
   }
+
+  return [];
 }
 
 /**

@@ -1,4 +1,9 @@
-import type { PayloadComandaImpressao, PedidoDaLoja } from '../types';
+import type {
+  PayloadComandaImpressao,
+  PayloadFechamentoCaixaImpressao,
+  PayloadTesteImpressao,
+  PedidoDaLoja,
+} from '../types';
 
 function escapeHtml(text: string): string {
   return text
@@ -196,4 +201,127 @@ export function buildTestReceiptHtml(storeName: string, printerName: string): st
   <p>Modo: Driver Windows (silencioso)</p>
   <p>${escapeHtml(dataHoraFmt.format(new Date()))} (Brasília)</p>
 </body></html>`;
+}
+
+export function buildRemoteTestReceiptHtml(
+  payload: PayloadTesteImpressao,
+  printerName: string,
+): string {
+  return `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8" />
+<style>@page { size: 80mm auto; margin: 2mm; } body { width: 72mm; margin: 0; font-family: Arial, sans-serif; font-size: 11px; text-align: center; color: #000; }</style>
+</head><body>
+  <h2>MOTOBOYCITY — TESTE REMOTO</h2>
+  <p><strong>${escapeHtml(payload.storeName)}</strong></p>
+  <p>Impressora: ${escapeHtml(printerName)}</p>
+  ${payload.requestedBy ? `<p>Solicitado por: ${escapeHtml(payload.requestedBy)}</p>` : ''}
+  <p>Enviado em: ${escapeHtml(dataHoraFmt.format(new Date(payload.requestedAt)))} (Brasília)</p>
+  <p><strong>Painel web conectado à impressora!</strong></p>
+</body></html>`;
+}
+
+export function buildCashClosingReceiptHtml(
+  payload: PayloadFechamentoCaixaImpressao,
+  impressoEmIso = new Date().toISOString(),
+): string {
+  const { closing } = payload;
+  const { summary, cash, pixDireto, deliveries, byChannel } = closing;
+
+  const pagamentosHtml =
+    closing.byPaymentMethod.length === 0
+      ? '<div>Nenhuma venda no período.</div>'
+      : closing.byPaymentMethod
+          .map(
+            (item) =>
+              `<div class="row"><span>${escapeHtml(item.label)} (${item.ordersCount})</span><span>${escapeHtml(moeda(item.total))}</span></div>`,
+          )
+          .join('');
+
+  const cancelamentosHtml =
+    closing.cancelledOrders.length > 0
+      ? `<h2>CANCELAMENTOS (${closing.cancelledOrders.length})</h2>${closing.cancelledOrders
+          .slice(0, 15)
+          .map(
+            (c) =>
+              `<div class="row"><span>#${c.number} ${escapeHtml(c.customerName)}</span><span>${escapeHtml(moeda(c.total))}</span></div>${
+                c.reason ? `<div class="sub">Motivo: ${escapeHtml(c.reason)}</div>` : ''
+              }`,
+          )
+          .join('')}`
+      : '';
+
+  return `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<style>
+  @page { size: 80mm auto; margin: 2mm; }
+  body { width: 72mm; margin: 0; font-family: Arial, Helvetica, sans-serif; font-size: 11px; color: #000; }
+  .center { text-align: center; }
+  h1 { font-size: 15px; margin: 4px 0; }
+  h2 { font-size: 11px; margin: 8px 0 4px; border-top: 1px dashed #000; padding-top: 4px; }
+  .row { display: flex; justify-content: space-between; gap: 6px; margin: 2px 0; }
+  .sub { font-size: 9px; margin-left: 8px; }
+  .box { border: 1.5px solid #000; padding: 4px; margin-top: 6px; font-weight: bold; }
+  .total { font-size: 13px; font-weight: bold; margin-top: 4px; }
+  footer { border-top: 1px dashed #000; margin-top: 10px; padding-top: 6px; text-align: center; font-size: 9px; }
+</style>
+</head>
+<body>
+  <div class="center">
+    <div><strong>${escapeHtml(closing.storeName)}</strong></div>
+    <h1>FECHAMENTO DE CAIXA</h1>
+    <div>${escapeHtml(closing.period.label)}</div>
+    <div>De ${escapeHtml(closing.period.fromLocal)} até ${escapeHtml(closing.period.toLocal)}</div>
+    ${closing.period.onlyDelivered ? '<div><strong>Apenas pedidos entregues</strong></div>' : ''}
+  </div>
+  ${
+    summary.inProgressCount > 0 || pixDireto.pendingCount > 0
+      ? `<div class="box">
+          ${summary.inProgressCount > 0 ? `<div>ATENÇÃO: ${summary.inProgressCount} pedido(s) em aberto (${escapeHtml(moeda(summary.inProgressTotal))})</div>` : ''}
+          ${pixDireto.pendingCount > 0 ? `<div>ATENÇÃO: ${pixDireto.pendingCount} Pix direto a conferir (${escapeHtml(moeda(pixDireto.pendingTotal))})</div>` : ''}
+         </div>`
+      : ''
+  }
+  <h2>RESUMO DAS VENDAS</h2>
+  <div class="row"><span>Pedidos válidos</span><span>${summary.validOrdersCount}</span></div>
+  <div class="row"><span>Cancelados</span><span>${summary.cancelledCount} (${escapeHtml(moeda(summary.cancelledTotal))})</span></div>
+  <div class="row"><span>Ticket médio</span><span>${escapeHtml(moeda(summary.averageTicket))}</span></div>
+  <div class="row"><span>Subtotal bruto</span><span>${escapeHtml(moeda(summary.grossItemsSubtotal))}</span></div>
+  ${summary.totalDiscounts > 0 ? `<div class="row"><span>Descontos</span><span>− ${escapeHtml(moeda(summary.totalDiscounts))}</span></div>` : ''}
+  <div class="row"><span>Taxas de entrega</span><span>${escapeHtml(moeda(summary.deliveryFeesTotal))}</span></div>
+  <div class="row total"><span>TOTAL VENDIDO</span><span>${escapeHtml(moeda(summary.netSalesTotal))}</span></div>
+
+  <h2>DINHEIRO NA GAVETA</h2>
+  <div class="row total"><span>ESPERADO NA GAVETA</span><span>${escapeHtml(moeda(cash.expectedInDrawer))}</span></div>
+  <div class="row"><span>Pedidos em dinheiro</span><span>${cash.ordersCount}</span></div>
+  ${cash.ordersWithChangeCount > 0 ? `<div class="row"><span>Troco levado (${cash.ordersWithChangeCount} ped.)</span><span>${escapeHtml(moeda(cash.totalChangeNeeded))}</span></div>` : ''}
+
+  <h2>POR FORMA DE PAGAMENTO</h2>
+  ${pagamentosHtml}
+
+  <h2>ACERTO DE ENTREGAS</h2>
+  <div class="row"><strong>Entregador próprio (${deliveries.storeCourierCount})</strong><span>${escapeHtml(moeda(deliveries.storeCourierFees))}</span></div>
+  <div class="row sub"><span>Dinheiro c/ entregador</span><span>${escapeHtml(moeda(deliveries.storeCourierCashToCollect))}</span></div>
+  ${
+    deliveries.motoboyCityCount > 0
+      ? `<div class="row"><strong>MOTOboyCity (${deliveries.motoboyCityCount})</strong><span>${escapeHtml(moeda(deliveries.motoboyCityRideCost))}</span></div>
+         <div class="row sub"><span>Taxas cobradas</span><span>${escapeHtml(moeda(deliveries.motoboyCityFeesCharged))}</span></div>`
+      : ''
+  }
+  ${deliveries.pickupCount > 0 ? `<div class="row"><span>Retirada balcão (${deliveries.pickupCount})</span><span>${escapeHtml(moeda(deliveries.pickupTotal))}</span></div>` : ''}
+
+  <h2>CANAIS</h2>
+  <div class="row"><span>Loja online (${byChannel.onlineCount})</span><span>${escapeHtml(moeda(byChannel.onlineTotal))}</span></div>
+  <div class="row"><span>Avulso / balcão (${byChannel.manualCount})</span><span>${escapeHtml(moeda(byChannel.manualTotal))}</span></div>
+
+  ${cancelamentosHtml}
+
+  <footer>
+    <div style="margin-bottom:8px;">Conferido por: ________________________</div>
+    <div>IMPRESSO EM: ${escapeHtml(dataHoraFmt.format(new Date(impressoEmIso)))} (Brasília)</div>
+    <div>Fechamento interno · Não é documento fiscal</div>
+  </footer>
+</body>
+</html>`;
 }

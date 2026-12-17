@@ -79,7 +79,105 @@ export interface PedidoDaLoja {
   pixDireto?: { situacao: 'AGUARDANDO' | 'CONFIRMADO' } | null;
 }
 
+export type TipoDocumentoImpressao = 'ORDER' | 'TEST' | 'CASH_CLOSING';
+
+export interface FechamentoDeCaixaLoja {
+  storeName: string;
+  generatedAt: string;
+  period: {
+    preset: string;
+    label: string;
+    fromIso: string;
+    toIso: string;
+    fromLocal: string;
+    toLocal: string;
+    onlyDelivered: boolean;
+  };
+  summary: {
+    validOrdersCount: number;
+    deliveredCount: number;
+    inProgressCount: number;
+    inProgressTotal: number;
+    cancelledCount: number;
+    cancelledTotal: number;
+    grossItemsSubtotal: number;
+    promotionsDiscount: number;
+    couponDiscount: number;
+    totalDiscounts: number;
+    deliveryFeesTotal: number;
+    netSalesTotal: number;
+    averageTicket: number;
+  };
+  cash: {
+    ordersCount: number;
+    expectedInDrawer: number;
+    ordersWithChangeCount: number;
+    totalChangeNeeded: number;
+    totalTendered: number;
+  };
+  pixDireto: {
+    confirmedCount: number;
+    confirmedTotal: number;
+    pendingCount: number;
+    pendingTotal: number;
+  };
+  byPaymentGroup: Array<{
+    group: string;
+    label: string;
+    ordersCount: number;
+    total: number;
+    sharePercent: number;
+  }>;
+  byPaymentMethod: Array<{
+    method: string;
+    label: string;
+    group: string;
+    ordersCount: number;
+    total: number;
+    sharePercent: number;
+  }>;
+  deliveries: {
+    storeCourierCount: number;
+    storeCourierFees: number;
+    storeCourierOrdersTotal: number;
+    storeCourierCashToCollect: number;
+    motoboyCityCount: number;
+    motoboyCityFeesCharged: number;
+    motoboyCityRideCost: number;
+    motoboyCityNetBalance: number;
+    pickupCount: number;
+    pickupTotal: number;
+  };
+  byChannel: {
+    onlineCount: number;
+    onlineTotal: number;
+    manualCount: number;
+    manualTotal: number;
+  };
+  inProgressOrders: Array<{
+    id: string;
+    number: number;
+    stage: string;
+    customerName: string;
+    total: number;
+    paymentLabel: string;
+    createdAt: string;
+  }>;
+  cancelledOrders: Array<{
+    id: string;
+    number: number;
+    createdAt: string;
+    customerName: string;
+    total: number;
+    paymentMethod: string;
+    paymentLabel: string;
+    cancelledBy: string | null;
+    reason: string | null;
+  }>;
+}
+
 export interface PayloadComandaImpressao {
+  documentType?: 'ORDER';
   storeName: string;
   copies: number;
   autoCut: boolean;
@@ -87,10 +185,37 @@ export interface PayloadComandaImpressao {
   order: PedidoDaLoja;
 }
 
+export interface PayloadTesteImpressao {
+  documentType: 'TEST';
+  storeName: string;
+  copies: number;
+  autoCut: boolean;
+  beepOnPrint: boolean;
+  requestedAt: string;
+  requestedBy: string | null;
+}
+
+export interface PayloadFechamentoCaixaImpressao {
+  documentType: 'CASH_CLOSING';
+  storeName: string;
+  copies: number;
+  autoCut: boolean;
+  beepOnPrint: boolean;
+  generatedAt: string;
+  closing: FechamentoDeCaixaLoja;
+}
+
+export type PayloadJobImpressao =
+  | PayloadComandaImpressao
+  | PayloadTesteImpressao
+  | PayloadFechamentoCaixaImpressao;
+
 export interface JobImpressaoParaAgente {
   id: string;
-  storeOrderId: string;
-  orderNumber: number;
+  documentType?: TipoDocumentoImpressao;
+  storeOrderId: string | null;
+  orderNumber: number | null;
+  label?: string | null;
   trigger: 'AUTO_ON_ARRIVAL' | 'AUTO_ON_ACCEPT' | 'MANUAL';
   status: 'PENDING' | 'CLAIMED' | 'PRINTED' | 'FAILED' | 'EXPIRED';
   copies: number;
@@ -99,7 +224,7 @@ export interface JobImpressaoParaAgente {
   claimedAt: string | null;
   printedAt: string | null;
   createdAt: string;
-  payload: PayloadComandaImpressao;
+  payload: PayloadJobImpressao;
 }
 
 export interface IdentidadeAgenteImpressao {

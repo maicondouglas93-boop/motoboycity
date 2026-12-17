@@ -1,7 +1,8 @@
+import type { FechamentoDeCaixaLoja } from './store-cash-closing.js';
 import type { PedidoDaLoja } from './store-order.js';
 
 /**
- * Impressão automática de comandas da loja online em impressoras térmicas
+ * Impressão automática de documentos da loja online em impressoras térmicas
  * 80 mm via programa instalado no computador da loja (`MOTOboyCity Impressão`).
  */
 
@@ -14,6 +15,8 @@ export type StatusAgenteImpressaoValor = 'ACTIVE' | 'REVOKED';
 export type StatusJobImpressao = 'PENDING' | 'CLAIMED' | 'PRINTED' | 'FAILED' | 'EXPIRED';
 
 export type OrigemJobImpressao = 'AUTO_ON_ARRIVAL' | 'AUTO_ON_ACCEPT' | 'MANUAL';
+
+export type TipoDocumentoImpressao = 'ORDER' | 'TEST' | 'CASH_CLOSING';
 
 export interface ConfiguracaoImpressaoLoja {
   enabled: boolean;
@@ -43,6 +46,7 @@ export interface StatusAgenteImpressao {
 }
 
 export interface PayloadComandaImpressao {
+  documentType?: 'ORDER';
   storeName: string;
   copies: number;
   autoCut: boolean;
@@ -50,10 +54,39 @@ export interface PayloadComandaImpressao {
   order: PedidoDaLoja;
 }
 
+export interface PayloadTesteImpressao {
+  documentType: 'TEST';
+  storeName: string;
+  copies: number;
+  autoCut: boolean;
+  beepOnPrint: boolean;
+  /** ISO. */
+  requestedAt: string;
+  requestedBy: string | null;
+}
+
+export interface PayloadFechamentoCaixaImpressao {
+  documentType: 'CASH_CLOSING';
+  storeName: string;
+  copies: number;
+  autoCut: boolean;
+  beepOnPrint: boolean;
+  /** ISO. */
+  generatedAt: string;
+  closing: FechamentoDeCaixaLoja;
+}
+
+export type PayloadJobImpressao =
+  | PayloadComandaImpressao
+  | PayloadTesteImpressao
+  | PayloadFechamentoCaixaImpressao;
+
 export interface JobImpressaoLoja {
   id: string;
-  storeOrderId: string;
-  orderNumber: number;
+  documentType: TipoDocumentoImpressao;
+  storeOrderId: string | null;
+  orderNumber: number | null;
+  label: string | null;
   trigger: OrigemJobImpressao;
   status: StatusJobImpressao;
   copies: number;
@@ -68,13 +101,17 @@ export interface JobImpressaoLoja {
 }
 
 export interface JobImpressaoParaAgente extends JobImpressaoLoja {
-  payload: PayloadComandaImpressao;
+  payload: PayloadJobImpressao;
 }
 
 export interface ResumoImpressaoLoja {
   config: ConfiguracaoImpressaoLoja;
   agent: StatusAgenteImpressao | null;
   recentJobs: JobImpressaoLoja[];
+  /** Versão mais recente publicada do programa desktop `MOTOboyCity Impressão`. */
+  latestAgentVersion: string;
+  /** URL pública para download direto do instalador Windows (`.exe`). */
+  installerDownloadUrl: string | null;
 }
 
 export interface NovaChaveAgenteImpressao {

@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain, Menu, nativeImage, safeStorage, Tray } fro
 import { PrintAgentClient } from './client/print-agent-client';
 import { LocalConfigStore } from './config/store-config';
 import { PrinterDispatcher } from './printers/printer-dispatcher';
+import { discoverNetworkPrinters } from './printers/tcp-printer';
 import { listWindowsPrinters } from './printers/windows-raw-printer';
 import type { AgentLocalConfig, AgentStatusSnapshot, PrintLogEntry } from './types';
 
@@ -206,9 +207,44 @@ function createMainWindow(showImmediately: boolean): void {
   });
 }
 
+/**
+ * Lista impressoras instaladas no Windows usando primeiro a API nativa Win32 do Electron
+ * (`webContents.getPrintersAsync()`, instantânea e sem PowerShell) e complementa com fallback.
+ */
+async function listInstalledPrinters(): Promise<string[]> {
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  const add = (name: string | undefined) => {
+    const clean = name?.trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    ordered.push(clean);
+  };
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      const nativePrinters = await mainWindow.webContents.getPrintersAsync();
+      // Coloca a impressora padrão do Windows primeiro
+      const sorted = [...nativePrinters].sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+      for (const p of sorted) {
+        add(p.name);
+      }
+    } catch {
+      // Continua para fallback do sistema
+    }
+  }
+
+  if (ordered.length === 0) {
+    const fallback = await listWindowsPrinters();
+    for (const name of fallback) add(name);
+  }
+
+  return ordered;
+}
+
 function registerIpcHandlers(): void {
   ipcMain.handle('print-agent:get-state', async () => {
-    const printers = await listWindowsPrinters();
+    const printers = await listInstalledPrinters();
     return {
       config: currentConfig,
       status: client.getStatus(),
@@ -217,7 +253,12 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle('print-agent:list-printers', async () => listWindowsPrinters());
+  ipcMain.handle('print-agent:list-printers', async () => listInstalledPrinters());
+
+  ipcMain.handle('print-agent:discover-network-printers', async (_event, port?: number) => {
+    const targetPort = Number(port) > 0 && Number(port) <= 65535 ? Number(port) : 9100;
+    return discoverNetworkPrinters(targetPort);
+  });
 
   ipcMain.handle('print-agent:save-config', async (_event, next: AgentLocalConfig) => {
     currentConfig = {

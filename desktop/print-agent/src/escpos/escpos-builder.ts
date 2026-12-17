@@ -1,4 +1,9 @@
-import type { PayloadComandaImpressao, PedidoDaLoja } from '../types';
+import type {
+  PayloadComandaImpressao,
+  PayloadFechamentoCaixaImpressao,
+  PayloadTesteImpressao,
+  PedidoDaLoja,
+} from '../types';
 
 const COLS = 48;
 
@@ -510,4 +515,225 @@ export function buildTestReceiptBuffer(params: {
   w.beep();
   w.cut();
   return w.toBuffer();
+}
+
+/** Gera comanda de teste disparada remotamente pelo painel web (/loja/impressao). */
+export function buildRemoteTestReceiptBuffer(
+  payload: PayloadTesteImpressao,
+  params: { printerLabel: string; modeLabel: string; impressoEmIso?: string },
+): Buffer {
+  const nowIso = params.impressoEmIso ?? new Date().toISOString();
+  const w = new EscPosWriter();
+  w.init();
+  w.align('center');
+  w.size('double').bold(true).line('MOTOBOYCITY').bold(false).size('normal');
+  w.bold(true).line('TESTE REMOTO DE IMPRESSAO').bold(false);
+  w.rule('=');
+  w.align('left');
+  w.wrapped(`Loja: ${payload.storeName}`);
+  w.wrapped(`Impressora: ${params.printerLabel}`);
+  w.wrapped(`Modo: ${params.modeLabel}`);
+  if (payload.requestedBy) {
+    w.wrapped(`Solicitado por: ${payload.requestedBy}`);
+  }
+  w.line(`Enviado em: ${formatDateTime(payload.requestedAt)}`);
+  w.rule('-');
+  w.line('Acentos PT-BR: áéíóú ãõ ç ÁÉÍÓÚ ÃÕ Ç');
+  w.columns('Teste de alinhamento', 'R$ 10,00');
+  w.rule('-');
+  w.align('center');
+  w.line(`Impresso em ${formatDateTime(nowIso)} (Brasilia)`);
+  w.bold(true).line('PAINEL WEB CONECTADO A IMPRESSORA!').bold(false);
+  w.feed(4);
+  if (payload.beepOnPrint) w.beep();
+  if (payload.autoCut) w.cut();
+  return w.toBuffer();
+}
+
+function writeCashClosingCopy(
+  w: EscPosWriter,
+  payload: PayloadFechamentoCaixaImpressao,
+  impressoEmIso: string,
+  copyIndex: number,
+  totalCopies: number,
+): void {
+  const { closing } = payload;
+  const { summary, cash, pixDireto, deliveries, byChannel } = closing;
+
+  w.init();
+
+  // Cabeçalho
+  w.align('center');
+  if (totalCopies > 1) {
+    w.bold(true).line(`*** VIA ${copyIndex} DE ${totalCopies} ***`).bold(false);
+  }
+  w.bold(true).wrapped(closing.storeName.toUpperCase()).bold(false);
+  w.size('tall').bold(true).line('FECHAMENTO DE CAIXA').bold(false).size('normal');
+  w.wrapped(closing.period.label);
+  w.line(`De:  ${closing.period.fromLocal}`);
+  w.line(`Ate: ${closing.period.toLocal}`);
+  if (closing.period.onlyDelivered) {
+    w.bold(true).line('FILTRO: APENAS PEDIDOS ENTREGUES').bold(false);
+  }
+
+  // Alertas de conferência
+  if (summary.inProgressCount > 0 || pixDireto.pendingCount > 0) {
+    w.rule('=');
+    w.bold(true).line('ATENCAO ANTES DE FECHAR:');
+    w.align('left');
+    if (summary.inProgressCount > 0) {
+      w.wrapped(
+        `- ${summary.inProgressCount} pedido(s) em andamento (${moeda(summary.inProgressTotal)})`,
+      );
+    }
+    if (pixDireto.pendingCount > 0) {
+      w.wrapped(
+        `- ${pixDireto.pendingCount} Pix direto a conferir (${moeda(pixDireto.pendingTotal)})`,
+      );
+    }
+    w.bold(false);
+  }
+
+  // Resumo geral
+  w.align('left');
+  w.rule('=');
+  w.bold(true).line('RESUMO DAS VENDAS').bold(false);
+  w.rule('-');
+  w.columns('Pedidos validos', String(summary.validOrdersCount));
+  w.columns('  Entregues', String(summary.deliveredCount));
+  if (summary.inProgressCount > 0) {
+    w.columns('  Em andamento', String(summary.inProgressCount));
+  }
+  w.columns('Cancelados', `${summary.cancelledCount} (${moeda(summary.cancelledTotal)})`);
+  w.columns('Ticket medio', moeda(summary.averageTicket));
+  w.rule('-');
+  w.columns('Subtotal bruto itens', moeda(summary.grossItemsSubtotal));
+  if (summary.promotionsDiscount > 0) {
+    w.columns('Descontos promocoes', `- ${moeda(summary.promotionsDiscount)}`);
+  }
+  if (summary.couponDiscount > 0) {
+    w.columns('Descontos cupons', `- ${moeda(summary.couponDiscount)}`);
+  }
+  w.columns('Taxas de entrega', moeda(summary.deliveryFeesTotal));
+  w.size('tall')
+    .bold(true)
+    .columns('TOTAL VENDIDO', moeda(summary.netSalesTotal))
+    .bold(false)
+    .size('normal');
+
+  // Destaque gaveta de dinheiro
+  w.rule('=');
+  w.bold(true).line('DINHEIRO NA GAVETA').bold(false);
+  w.rule('-');
+  w.columns('Pedidos em dinheiro', String(cash.ordersCount));
+  w.size('tall')
+    .bold(true)
+    .columns('ESPERADO GAVETA', moeda(cash.expectedInDrawer))
+    .bold(false)
+    .size('normal');
+  if (cash.ordersWithChangeCount > 0) {
+    w.columns('Pedidos com troco', String(cash.ordersWithChangeCount));
+    w.columns('Total troco para', moeda(cash.totalTendered));
+    w.columns('Troco levado', moeda(cash.totalChangeNeeded));
+  }
+
+  // Formas de pagamento
+  w.rule('=');
+  w.bold(true).line('POR FORMA DE PAGAMENTO').bold(false);
+  w.rule('-');
+  if (closing.byPaymentMethod.length === 0) {
+    w.line('Nenhuma venda no periodo.');
+  } else {
+    for (const item of closing.byPaymentMethod) {
+      w.columns(`${item.label} (${item.ordersCount})`, moeda(item.total));
+    }
+  }
+  if (pixDireto.confirmedCount > 0 || pixDireto.pendingCount > 0) {
+    w.rule('-');
+    w.columns(
+      `Pix direto confirmado (${pixDireto.confirmedCount})`,
+      moeda(pixDireto.confirmedTotal),
+    );
+    if (pixDireto.pendingCount > 0) {
+      w.bold(true)
+        .columns(`Pix direto pendente (${pixDireto.pendingCount})`, moeda(pixDireto.pendingTotal))
+        .bold(false);
+    }
+  }
+
+  // Entregas e acerto de motoboys
+  w.rule('=');
+  w.bold(true).line('ACERTO DE ENTREGAS / MOTOBOYS').bold(false);
+  w.rule('-');
+  w.bold(true).line(`Entregador proprio (${deliveries.storeCourierCount} entregas)`).bold(false);
+  w.columns('  Taxas entrega (acerto)', moeda(deliveries.storeCourierFees));
+  w.columns('  Dinheiro c/ entregador', moeda(deliveries.storeCourierCashToCollect));
+  w.columns('  Total pedidos', moeda(deliveries.storeCourierOrdersTotal));
+
+  if (deliveries.motoboyCityCount > 0) {
+    w.rule('-');
+    w.bold(true).line(`MOTOboyCity (${deliveries.motoboyCityCount} corridas)`).bold(false);
+    w.columns('  Taxas cobradas cliente', moeda(deliveries.motoboyCityFeesCharged));
+    w.columns('  Custo corridas', moeda(deliveries.motoboyCityRideCost));
+    const sinal = deliveries.motoboyCityNetBalance >= 0 ? '+' : '-';
+    w.columns('  Saldo frete', `${sinal}${moeda(Math.abs(deliveries.motoboyCityNetBalance))}`);
+  }
+
+  if (deliveries.pickupCount > 0) {
+    w.rule('-');
+    w.columns(`Retirada no balcao (${deliveries.pickupCount})`, moeda(deliveries.pickupTotal));
+  }
+
+  // Canais
+  w.rule('-');
+  w.bold(true).line('CANAIS DE VENDA').bold(false);
+  w.columns(`Loja online (${byChannel.onlineCount})`, moeda(byChannel.onlineTotal));
+  w.columns(`Avulso / balcao (${byChannel.manualCount})`, moeda(byChannel.manualTotal));
+
+  // Cancelamentos
+  if (closing.cancelledOrders.length > 0) {
+    w.rule('=');
+    w.bold(true).line(`CANCELAMENTOS (${closing.cancelledOrders.length})`).bold(false);
+    w.rule('-');
+    const maxList = 15;
+    for (const c of closing.cancelledOrders.slice(0, maxList)) {
+      w.columns(`#${c.number} ${c.customerName.slice(0, 22)}`, moeda(c.total));
+      if (c.reason) {
+        w.wrapped(`Motivo: ${c.reason}`, COLS, '  ');
+      }
+    }
+    if (closing.cancelledOrders.length > maxList) {
+      w.line(`... e mais ${closing.cancelledOrders.length - maxList} cancelamento(s).`);
+    }
+  }
+
+  // Rodapé / assinatura
+  w.rule('=');
+  w.line('');
+  w.line('Conferido por: _______________________________');
+  w.line('');
+  w.align('center');
+  w.line(`IMPRESSO EM: ${formatDateTime(impressoEmIso)} (Brasilia)`);
+  w.line('Fechamento interno - Nao e documento fiscal');
+  w.feed(4);
+
+  if (payload.beepOnPrint && copyIndex === 1) {
+    w.beep();
+  }
+  if (payload.autoCut) {
+    w.cut();
+  }
+}
+
+/** Gera buffer ESC/POS (1..2 vias) do fechamento de caixa 80 mm. */
+export function buildCashClosingReceiptBuffer(
+  payload: PayloadFechamentoCaixaImpressao,
+  impressoEmIso = new Date().toISOString(),
+): Buffer {
+  const totalCopies = Math.min(2, Math.max(1, Math.round(payload.copies || 1)));
+  const writer = new EscPosWriter();
+  for (let i = 1; i <= totalCopies; i += 1) {
+    writeCashClosingCopy(writer, payload, impressoEmIso, i, totalCopies);
+  }
+  return writer.toBuffer();
 }

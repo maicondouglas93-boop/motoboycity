@@ -196,3 +196,124 @@ test('fluxo completo local: polling -> claim -> envio ESC/POS via TCP 9100 -> ac
     await new Promise<void>((resolve) => tcpPrinter.close(() => resolve()));
   }
 });
+
+test('imprime job remoto TEST sem storeOrderId via PrinterDispatcher', async () => {
+  const receivedChunks: Buffer[] = [];
+  const tcpPrinter = net.createServer((socket) => {
+    socket.on('data', (chunk) => receivedChunks.push(chunk));
+  });
+  await new Promise<void>((resolve) => tcpPrinter.listen(0, '127.0.0.1', resolve));
+  const printerPort = (tcpPrinter.address() as net.AddressInfo).port;
+
+  const testJob: JobImpressaoParaAgente = {
+    id: 'job-test-remote-1',
+    documentType: 'TEST',
+    storeOrderId: null,
+    orderNumber: null,
+    label: 'Teste de impressão (painel web)',
+    trigger: 'MANUAL',
+    status: 'PENDING',
+    copies: 1,
+    attempts: 0,
+    lastError: null,
+    claimedAt: null,
+    printedAt: null,
+    createdAt: new Date().toISOString(),
+    payload: {
+      documentType: 'TEST',
+      storeName: 'Lá na Vita Delivery',
+      copies: 1,
+      autoCut: true,
+      beepOnPrint: true,
+      requestedAt: new Date().toISOString(),
+      requestedBy: 'Dono',
+    },
+  };
+
+  let acked = false;
+  let resolvePrinted!: () => void;
+  const printedPromise = new Promise<void>((resolve) => {
+    resolvePrinted = resolve;
+  });
+
+  const apiServer = http.createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/print-agent/v1/me') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          agentId: 'agent-1',
+          keyPrefix: '12345678',
+          companyId: 'company-1',
+          storeName: 'Lá na Vita Delivery',
+          config: { enabled: true, trigger: 'AO_CHEGAR', copies: 1, autoCut: true, beepOnPrint: true },
+        }),
+      );
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/print-agent/v1/heartbeat') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, serverTime: new Date().toISOString() }));
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/print-agent/v1/jobs/pending') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(acked ? [] : [testJob]));
+      return;
+    }
+    if (req.method === 'POST' && req.url === `/print-agent/v1/jobs/${testJob.id}/claim`) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ...testJob, status: 'CLAIMED', attempts: 1 }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === `/print-agent/v1/jobs/${testJob.id}/ack`) {
+      acked = true;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ...testJob, status: 'PRINTED', printedAt: new Date().toISOString() }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => apiServer.listen(0, '127.0.0.1', resolve));
+  const apiPort = (apiServer.address() as net.AddressInfo).port;
+
+  const client = new PrintAgentClient({
+    appVersion: '1.1.0',
+    dispatcher: new PrinterDispatcher(),
+    pollIntervalMs: 60_000,
+    heartbeatIntervalMs: 60_000,
+    onStatus: (snapshot) => {
+      if (snapshot.printedCount >= 1) resolvePrinted();
+    },
+  });
+
+  try {
+    await client.start({
+      apiUrl: `http://127.0.0.1:${apiPort}`,
+      agentKey: 'mbc_prt_12345678_testsecret',
+      printerMode: 'NETWORK_TCP',
+      printerName: '',
+      networkHost: '127.0.0.1',
+      networkPort: printerPort,
+      autoStart: false,
+      paused: false,
+    });
+
+    await Promise.race([
+      printedPromise,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Timeout aguardando ack do teste remoto')), 5_000),
+      ),
+    ]);
+
+    assert.equal(acked, true);
+    assert.equal(client.getStatus().printedCount, 1);
+    const printedText = Buffer.concat(receivedChunks).toString('latin1');
+    assert.ok(printedText.includes('TESTE REMOTO DE IMPRESSAO'));
+  } finally {
+    await client.stop();
+    await new Promise<void>((resolve) => apiServer.close(() => resolve()));
+    await new Promise<void>((resolve) => tcpPrinter.close(() => resolve()));
+  }
+});
