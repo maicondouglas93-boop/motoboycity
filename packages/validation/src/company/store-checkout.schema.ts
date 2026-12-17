@@ -120,6 +120,16 @@ export const storeCheckoutSchema = z
 
 export type StoreCheckoutPayload = z.infer<typeof storeCheckoutSchema>;
 
+export const storeManualOrderSchema = storeCheckoutSchema.safeExtend({
+  id: z.uuid(),
+  agendadoPara: z.null(),
+  pagamento: z.enum([...FORMAS_DE_PAGAMENTO_DIRETAS, ...FORMAS_DE_PAGAMENTO_NA_ENTREGA]),
+  cpf: z.null().optional(),
+  cupom: z.null().optional(),
+});
+
+export type StoreManualOrderPayload = z.infer<typeof storeManualOrderSchema>;
+
 /**
  * "Aplicar cupom" no checkout: o código e a sacola. O servidor confere o cupom
  * contra a loja e devolve as regras dele, para a página recalcular o desconto a

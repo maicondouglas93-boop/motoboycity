@@ -1,4 +1,10 @@
 import type { FormaDePagamento, QuemEntrega } from './store-operation.js';
+import type { PublicStore } from './store-settings.js';
+
+export type CatalogoDoPedidoAvulso = Pick<
+  PublicStore,
+  'categories' | 'products' | 'operacao' | 'promocoes'
+>;
 
 /**
  * O pedido da loja online: o que o cliente comprou na página da loja.
@@ -167,12 +173,7 @@ export type SituacaoDaCorrida =
  * saldo na conta da loja —, e o sistema tenta de novo.
  */
 export type SituacaoDoPagamento =
-  | 'AGUARDANDO'
-  | 'PAGO'
-  | 'NAO_PAGO'
-  | 'ESTORNANDO'
-  | 'ESTORNADO'
-  | 'ESTORNO_FALHOU';
+  'AGUARDANDO' | 'PAGO' | 'NAO_PAGO' | 'ESTORNANDO' | 'ESTORNADO' | 'ESTORNO_FALHOU';
 
 export interface PagamentoOnlineDoPedido {
   situacao: SituacaoDoPagamento;
@@ -225,6 +226,8 @@ export interface CorridaDoPedido {
 /** O pedido inteiro, como a página do cliente e o painel o mostram. */
 export interface PedidoDaLoja extends AndamentoDoPedido {
   id: string;
+  /** Pedido registrado pela empresa no painel. */
+  avulso?: true;
   /** ISO. */
   criadoEm: string;
   cliente: { nome: string; telefone: string };

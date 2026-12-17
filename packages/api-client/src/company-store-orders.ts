@@ -1,5 +1,9 @@
-import type { PedidoDaLoja } from '@motoboycity/types';
-import type { StoreOrderCancelPayload, StoreOrderStagePayload } from '@motoboycity/validation';
+import type { CatalogoDoPedidoAvulso, PedidoDaLoja } from '@motoboycity/types';
+import type {
+  StoreManualOrderPayload,
+  StoreOrderCancelPayload,
+  StoreOrderStagePayload,
+} from '@motoboycity/validation';
 import { parseJsonOrThrow } from './api-error';
 import { apiFetch } from './http';
 import { semCorpoOuErro, type InscricaoDoNavegador } from './web-push';
@@ -25,6 +29,17 @@ export function createCompanyStoreOrdersApi({ baseUrl }: CompanyStoreOrdersApiCo
   }
 
   return {
+    async catalogoAvulso(accessToken: string): Promise<CatalogoDoPedidoAvulso> {
+      const response = await apiFetch(`${base}/manual-catalog`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      return parseJsonOrThrow<CatalogoDoPedidoAvulso>(response);
+    },
+
+    criarAvulso(accessToken: string, payload: StoreManualOrderPayload) {
+      return enviar(accessToken, '/manual', 'POST', payload);
+    },
+
     async vendas(accessToken: string): Promise<PedidoDaLoja[]> {
       const response = await apiFetch(base, {
         headers: { Authorization: `Bearer ${accessToken}` },

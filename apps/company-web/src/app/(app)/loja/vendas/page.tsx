@@ -14,6 +14,7 @@ import {
   MessageSquare,
   Phone,
   Power,
+  Plus,
   Printer,
   Store,
   Timer,
@@ -134,14 +135,19 @@ export default function LojaVendasPage() {
 
   return (
     <div className="space-y-5">
-      <header>
-        <h1>Vendas</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Pedidos que chegaram pela página da sua loja
-          {operacao
-            ? `. Aceite ${operacao.recebimento.modo === 'MANUAL' ? 'manual' : 'automático'} — muda em Tipos de pedido.`
-            : '.'}
-        </p>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1>Vendas</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Pedidos da página da loja e pedidos avulsos
+            {operacao
+              ? `. Aceite ${operacao.recebimento.modo === 'MANUAL' ? 'manual' : 'automático'}.`
+              : '.'}
+          </p>
+        </div>
+        <Link href="/loja/vendas/novo" className={buttonVariants()}>
+          <Plus className="size-4" aria-hidden="true" /> Lançar pedido avulso
+        </Link>
       </header>
 
       <PedidosPelaPagina />
@@ -916,9 +922,6 @@ function CartaoDaVenda({
               )}
             </ul>
 
-            {/* O cliente do PWA vira cliente da loja aqui, com os dados que
-                ele mesmo digitou no checkout — em vez de alguém redigitar tudo
-                no cadastro depois. Retirada não tem endereço para salvar. */}
             <div className="space-y-2 rounded-lg border p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium">{venda.cliente}</span>
@@ -927,7 +930,9 @@ function CartaoDaVenda({
                   {venda.telefone}
                 </span>
               </div>
-              {venda.entrega && <CadastroDaVenda venda={venda} />}
+              {(venda.entrega || venda.avulso) && (
+                <CadastroDaVenda venda={venda} cadastrarRetirada={venda.avulso} />
+              )}
             </div>
 
             {/* O que o cliente escreveu vai para quem prepara, e por isso não

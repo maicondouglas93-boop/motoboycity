@@ -162,6 +162,12 @@ Módulo `company/store-orders`, dois controllers:
   o cliente da loja não é usuário. Sem o projeto configurado, 503.
 - **Loja** — `GET /company/store/orders`, `PUT :id/stage`, `POST :id/cancel` e
   `POST :id/call-motoboycity`, atrás de `JwtAuthGuard` + `CompanyOnlyGuard`.
+  `GET manual-catalog` traz os itens negociáveis e a operação da empresa,
+  e `POST manual` lança um pedido avulso pelo mesmo cálculo e transação
+  de estoque do checkout. O id escolhido pelo painel identifica a tentativa
+  e torna a repetição segura. O pedido avulso usa `customerAuthId` vazio,
+  fora das contas Firebase, e aparece só no painel. O cadastro opcional
+  usa a agenda de clientes existente.
 
 O checkout refaz no servidor tudo o que a página conferiu, com as regras de
 `packages/validation` (`store-schedule.rules.ts`, `store-order.rules.ts`,

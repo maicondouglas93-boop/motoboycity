@@ -777,8 +777,12 @@ catálogo do painel precisa saber:
   a checagem de bytes recuse — ela roda antes do envio.
 - **"Salvar cliente" em Vendas → Detalhes** (2026-09-26): `CadastroDaVenda`
   (`components/loja/cadastro-da-venda.tsx`) usa as rotas do cadastro de
-  clientes que já existiam, sem rota nova. Só na entrega: o cadastro exige
-  endereço. O bairro vai na referência, e sem CEP valem os da loja.
+  clientes que já existiam, sem rota nova. O bairro vai na referência, e sem
+  CEP valem os da loja. Na retirada avulsa, o endereço é preenchido no cadastro.
+- **Vendas → Lançar pedido avulso** recebe pedidos imediatos de outros canais
+  e busca clientes da empresa para preencher o contato e o endereço. A venda
+  entra na mesma fila, com os preços, o estoque e o modo de aceite da loja.
+  O cadastro continua opcional. Implementação local, sem alteração de schema.
 
 As migrations da loja online (`20260925090000_loja_catalogo`,
 `20260925160000_loja_foto_do_produto`, `20260925190000_loja_link`,

@@ -653,4 +653,75 @@ describe('Combos da loja (e2e)', () => {
       .expect(409);
     expect(alvo.body).toMatchObject({ code: 'STORE_PROMOTION_TARGET_IS_COMBO' });
   });
+
+  it('lança o pedido avulso pelo painel com o site fechado para pedidos, sem duplicar estoque', async () => {
+    zerarLimite();
+    await request(servidor())
+      .put('/company/store/settings/accepts-orders')
+      .set(comoLoja())
+      .send({ recebePedidos: false })
+      .expect(200);
+    const lanche = await criarProduto({ name: 'Lanche do telefone', stock: 2, price: 7 });
+    const catalogo = await request(servidor())
+      .get('/company/store/orders/manual-catalog')
+      .set(comoLoja())
+      .expect(200);
+    expect(catalogo.body.products).toContainEqual(expect.objectContaining({ id: lanche.id }));
+
+    const pedido = {
+      id: randomUUID(),
+      modalidade: 'ENTREGA',
+      itens: [{ produtoId: lanche.id, tamanhoId: null, escolhas: [], quantidade: 2 }],
+      agendadoPara: null,
+      cliente: { nome: 'Cliente do telefone', telefone: '33999990000' },
+      entrega: {
+        rua: 'Rua A',
+        numero: '10',
+        complemento: null,
+        bairroId: 'b1',
+        cidade: 'Lajinha',
+        estado: 'MG',
+        cep: '',
+        referencia: null,
+      },
+      pagamento: 'DINHEIRO',
+      trocoPara: null,
+      observacao: 'Pedido recebido por telefone',
+      totalVisto: 19,
+    };
+    const caminho = '/company/store/orders/manual';
+    await request(servidor()).post(caminho).send(pedido).expect(401);
+    await request(servidor())
+      .post(caminho)
+      .set(comoLoja())
+      .send({ ...pedido, pagamento: 'PIX_ONLINE' })
+      .expect(400);
+    await request(servidor())
+      .post(caminho)
+      .set(comoLoja())
+      .send({ ...pedido, totalVisto: 18 })
+      .expect(409);
+    const lancar = () => request(servidor()).post(caminho).set(comoLoja()).send(pedido).expect(201);
+    const [primeiro, repetido] = await Promise.all([lancar(), lancar()]);
+    expect(primeiro.body).toMatchObject({
+      id: pedido.id,
+      avulso: true,
+      subtotal: 14,
+      taxaDeEntrega: 5,
+      total: 19,
+    });
+    expect(repetido.body).toMatchObject({ id: pedido.id, numero: primeiro.body.numero });
+    expect(await estoqueNoBanco(lanche.id)).toBe(0);
+
+    const vendas = await request(servidor())
+      .get('/company/store/orders')
+      .set(comoLoja())
+      .expect(200);
+    expect(vendas.body).toContainEqual(expect.objectContaining({ id: pedido.id, avulso: true }));
+    const pedidosDoCliente = await request(servidor())
+      .get(`/public/stores/${loja.link}/orders`)
+      .set(cliente('cliente-a'))
+      .expect(200);
+    expect(pedidosDoCliente.body).not.toContainEqual(expect.objectContaining({ id: pedido.id }));
+  });
 });

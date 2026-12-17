@@ -170,7 +170,7 @@ export class StoreOrderNotificationsService {
       this.prisma.storeOrder
         .findUnique({ where: { id: pedido.id }, select: { customerAuthId: true } })
         .then((linha) =>
-          linha
+          linha?.customerAuthId
             ? this.prisma.webPushSubscription.findMany({
                 where: { companyId, audience: 'CLIENTE', customerAuthId: linha.customerAuthId },
                 select: { id: true, endpoint: true, p256dh: true, auth: true },

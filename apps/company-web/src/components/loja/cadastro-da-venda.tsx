@@ -34,7 +34,13 @@ import { session } from '@/lib/session';
  * cliente mas pediu de um endereço novo precisa que o ENDEREÇO seja salvo, e
  * não que um cliente duplicado seja criado.
  */
-export function CadastroDaVenda({ venda }: { venda: StoreOrderCustomerSource }) {
+export function CadastroDaVenda({
+  venda,
+  cadastrarRetirada = false,
+}: {
+  venda: StoreOrderCustomerSource;
+  cadastrarRetirada?: boolean;
+}) {
   const token = session.getToken();
   const queryClient = useQueryClient();
   const [salvando, setSalvando] = useState<'cliente' | 'endereco' | null>(null);
@@ -46,20 +52,23 @@ export function CadastroDaVenda({ venda }: { venda: StoreOrderCustomerSource }) 
     enabled: Boolean(token),
   });
   const prefill = buildStoreOrderCustomerPrefill(venda, coletaQuery.data?.address ?? null);
+  const dados =
+    prefill ??
+    (cadastrarRetirada && !venda.entrega ? { name: venda.cliente, phone: venda.telefone } : null);
   // A chave do cadastro depois da entrega concluída: as duas telas dividem a resposta.
-  const matchQueryKey = ['company', 'customers', 'match', prefill?.phone ?? null] as const;
+  const matchQueryKey = ['company', 'customers', 'match', dados?.phone ?? null] as const;
   const matchQuery = useQuery({
     queryKey: matchQueryKey,
-    queryFn: () => companyCustomersApi.match(token as string, { phone: prefill!.phone }),
-    enabled: Boolean(token && prefill),
+    queryFn: () => companyCustomersApi.match(token as string, { phone: dados!.phone }),
+    enabled: Boolean(token && dados),
     staleTime: 60_000,
     retry: false,
   });
 
-  if (!token || !prefill) return null;
+  if (!token || !dados) return null;
 
   const cliente = matchQuery.data?.customer ?? null;
-  const enderecoSalvo = cliente ? customerHasAddress(cliente, prefill.address) : false;
+  const enderecoSalvo = cliente && prefill ? customerHasAddress(cliente, prefill.address) : false;
   const aoSalvarCliente = (salvo: CompanyCustomer) => {
     queryClient.setQueryData(matchQueryKey, { customer: salvo });
     setSalvando(null);
@@ -93,10 +102,12 @@ export function CadastroDaVenda({ venda }: { venda: StoreOrderCustomerSource }) 
             <UserPlus className="size-4" /> Salvar cliente
           </Button>
         </>
-      ) : enderecoSalvo ? (
+      ) : !prefill || enderecoSalvo ? (
         <p className="flex flex-wrap items-center gap-1.5 text-xs text-success">
           <Check className="size-3.5" aria-hidden="true" />
-          Já é seu cliente, e este endereço já está salvo nele.
+          {prefill
+            ? 'Já é seu cliente, e este endereço já está salvo nele.'
+            : 'Cliente já cadastrado.'}
           <Link href={`/clientes/${cliente.id}`} className="font-semibold hover:underline">
             Abrir o cadastro de {cliente.name}
           </Link>
@@ -125,23 +136,24 @@ export function CadastroDaVenda({ venda }: { venda: StoreOrderCustomerSource }) 
               {salvando === 'endereco' ? 'Salvar o endereço deste pedido' : 'Salvar cliente'}
             </DialogTitle>
             <DialogDescription>
-              Com os dados que o cliente digitou no pedido. Confira antes de salvar: a rua e o
-              número vieram escritos por ele.
-              {/* O formulário não tem campo de CEP: ele vem do endereço escolhido no Google. */}
-              {!prefill.address.zip &&
-                ' O pedido veio sem CEP: busque o endereço no campo "Endereço completo" e escolha na lista para completar.'}
+              {prefill
+                ? 'Confira os dados do pedido antes de salvar.'
+                : 'Informe um endereço para usar o cadastro em pedidos futuros.'}
+              {prefill &&
+                !prefill.address.zip &&
+                ' O pedido veio sem CEP: escolha o endereço na lista para completar.'}
             </DialogDescription>
           </DialogHeader>
           <DialogBody>
             {salvando === 'cliente' && (
               <CustomerForm
                 token={token}
-                initial={prefill}
+                initial={dados}
                 onCancel={() => setSalvando(null)}
                 onSaved={aoSalvarCliente}
               />
             )}
-            {salvando === 'endereco' && cliente && (
+            {salvando === 'endereco' && cliente && prefill && (
               <CustomerAddressForm
                 token={token}
                 customerId={cliente.id}

@@ -10,13 +10,15 @@ import {
   Put,
   UseGuards,
 } from '@nestjs/common';
-import type { PedidoDaLoja } from '@motoboycity/types';
+import type { CatalogoDoPedidoAvulso, PedidoDaLoja } from '@motoboycity/types';
 import {
+  storeManualOrderSchema,
   storeOrderCancelSchema,
   storeOrderStageSchema,
   webPushSubscriptionSchema,
   webPushUnsubscribeSchema,
   type StoreOrderCancelPayload,
+  type StoreManualOrderPayload,
   type StoreOrderStagePayload,
   type WebPushSubscriptionPayload,
   type WebPushUnsubscribePayload,
@@ -38,6 +40,20 @@ export class StoreOrdersController {
   @Header('Cache-Control', 'no-store')
   vendas(@CurrentUser() user: User): Promise<PedidoDaLoja[]> {
     return this.storeOrdersService.vendas(user);
+  }
+
+  @Get('manual-catalog')
+  @Header('Cache-Control', 'no-store')
+  catalogoAvulso(@CurrentUser() user: User): Promise<CatalogoDoPedidoAvulso> {
+    return this.storeOrdersService.catalogoAvulso(user);
+  }
+
+  @Post('manual')
+  criarAvulso(
+    @CurrentUser() user: User,
+    @Body(new ZodValidationPipe(storeManualOrderSchema)) body: StoreManualOrderPayload,
+  ): Promise<PedidoDaLoja> {
+    return this.storeOrdersService.criarAvulso(user, body);
   }
 
   /** O painel deste aparelho passa a receber os avisos da loja com ele fechado. */

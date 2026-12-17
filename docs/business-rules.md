@@ -672,6 +672,16 @@ Decisões de 2026-09-25, do usuário:
   checkout avisa que os dados do pedido vão para a loja. Ninguém é cadastrado
   automaticamente.
 
+## Loja online: pedidos avulsos pelo painel
+
+- Empresas ativas lançam pedidos imediatos de retirada ou entrega em Vendas, mesmo com os pedidos
+  da página desligados. A venda segue o aceite da loja, as regras do cardápio, o estoque, o preço
+  e a configuração de entrega usados nos demais pedidos.
+- O lançamento aceita as formas de pagamento presenciais e o Pix direto configurados pela loja.
+  O cadastro do cliente é opcional. A loja pode procurar um cliente salvo e reaproveitar o contato
+  e o endereço, ou salvar os dados depois de lançar o pedido. Para cadastrar um cliente de
+  retirada, a loja informa um endereço no cadastro.
+
 ## Loja online: o login do cliente
 
 Decisão de 2026-09-26, do usuário: o cliente entra **só com Google**, pelo

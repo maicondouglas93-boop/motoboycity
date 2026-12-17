@@ -4,6 +4,7 @@ import {
   BadGatewayException,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   Injectable,
   Logger,
@@ -12,6 +13,7 @@ import {
 } from '@nestjs/common';
 import type {
   AndamentoDoPedido,
+  CatalogoDoPedidoAvulso,
   Cancelamento,
   ConferenciaDoCupom,
   CorridaDoPedido,
@@ -61,6 +63,7 @@ import {
   type ResultadoDoCupom,
   type StoreCheckoutPayload,
   type StoreCouponQuotePayload,
+  type StoreManualOrderPayload,
   type StoreOrderStagePayload,
   type WebPushSubscriptionPayload,
 } from '@motoboycity/validation';
@@ -102,6 +105,9 @@ function recusa(message: string, code: string, extra: Record<string, unknown> = 
 }
 
 type ItemPedido = StoreCheckoutPayload['itens'][number];
+
+// Uma venda feita pela loja não tem dono no Firebase. Um UID válido nunca é vazio.
+const SEM_CONTA_DA_LOJA = '';
 
 /** Falta estoque: diz de qual produto e quantas unidades restam, e o que o cliente faz. */
 function semEstoque(nome: string, restam: number, produtoId: string): ConflictException {
@@ -396,6 +402,7 @@ function paraPedido(linha: StoreOrder): PedidoDaLoja {
   return {
     id: linha.id,
     numero: linha.number,
+    ...(linha.customerAuthId === SEM_CONTA_DA_LOJA ? { avulso: true as const } : {}),
     criadoEm: linha.createdAt.toISOString(),
     modalidade: linha.modality,
     etapa: linha.stage,
@@ -614,7 +621,58 @@ export class StoreOrdersService {
     clienteId: string,
     pedido: StoreCheckoutPayload,
   ): Promise<PedidoDaLoja> {
-    const companyId = await this.lojaQueRecebe(slug);
+    return this.registrarPedido(await this.lojaQueRecebe(slug), clienteId, pedido, randomUUID());
+  }
+
+  private async empresaDoPedidoAvulso(user: User): Promise<string> {
+    const companyId = await this.catalogo.resolveCompanyId(user);
+    const empresa = await this.prisma.company.findUnique({
+      where: { id: companyId },
+      select: { status: true },
+    });
+    if (empresa?.status !== 'ACTIVE') {
+      throw new ForbiddenException('A empresa precisa estar ativa para lançar pedidos.');
+    }
+    return companyId;
+  }
+
+  async catalogoAvulso(user: User): Promise<CatalogoDoPedidoAvulso> {
+    const companyId = await this.empresaDoPedidoAvulso(user);
+    const [cardapio, operacao, promocoes] = await Promise.all([
+      this.catalogo.publicCatalog(companyId),
+      this.operacao.publicOperation(companyId),
+      this.marketing.promocoesPublicas(companyId),
+    ]);
+    return { ...cardapio, operacao, promocoes };
+  }
+
+  async criarAvulso(user: User, pedido: StoreManualOrderPayload): Promise<PedidoDaLoja> {
+    const companyId = await this.empresaDoPedidoAvulso(user);
+    const gravado = () =>
+      this.prisma.storeOrder.findFirst({
+        where: { id: pedido.id, companyId, customerAuthId: SEM_CONTA_DA_LOJA },
+        include: COM_A_CORRIDA,
+      });
+    const anterior = await gravado();
+    if (anterior) return paraPedido(anterior);
+
+    try {
+      return await this.registrarPedido(companyId, SEM_CONTA_DA_LOJA, pedido, pedido.id);
+    } catch (erro) {
+      // Uma tentativa concorrente, ou um erro depois da gravação, pode já ter
+      // registrado este pedido. O painel repete o mesmo id até receber o resultado.
+      const existente = await gravado();
+      if (existente) return paraPedido(existente);
+      throw erro;
+    }
+  }
+
+  private async registrarPedido(
+    companyId: string,
+    clienteId: string,
+    pedido: StoreCheckoutPayload,
+    id: string,
+  ): Promise<PedidoDaLoja> {
     const [operacao, cardapio] = await Promise.all([
       this.operacao.publicOperation(companyId),
       this.catalogo.publicCatalog(companyId),
@@ -624,8 +682,8 @@ export class StoreOrdersService {
     if (!modalidadesAtivas(operacao).includes(pedido.modalidade)) {
       throw recusa(
         pedido.modalidade === 'ENTREGA'
-          ? 'Esta loja não está fazendo entrega pela página.'
-          : 'Esta loja não está fazendo retirada pela página.',
+          ? 'Esta loja não está fazendo entrega no momento.'
+          : 'Esta loja não está fazendo retirada no momento.',
         'STORE_ORDER_MODALITY_OFF',
       );
     }
@@ -665,7 +723,10 @@ export class StoreOrdersService {
 
     let janela: JanelaAgendada | null = null;
     if (pedido.agendadoPara === null) {
-      if (!situacaoDaLoja(operacao.funcionamento, agora).aberta) {
+      if (
+        clienteId !== SEM_CONTA_DA_LOJA &&
+        !situacaoDaLoja(operacao.funcionamento, agora).aberta
+      ) {
         throw new ConflictException({
           message: 'A loja não está recebendo pedidos para agora.',
           code: 'STORE_CLOSED',
@@ -776,7 +837,6 @@ export class StoreOrdersService {
       });
     }
 
-    const id = randomUUID();
     const pix = online
       ? await this.gerarPix(companyId, id, clienteId, {
           nome: pedido.cliente.nome,

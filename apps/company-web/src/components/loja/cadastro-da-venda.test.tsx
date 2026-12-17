@@ -65,13 +65,18 @@ vi.mock('@/components/customers/customer-form', () => ({
     initial,
     onSaved,
   }: {
-    initial: { name: string; phone: string; addressLabel: string; address: CompanyCustomerAddress };
+    initial: {
+      name: string;
+      phone: string;
+      addressLabel?: string;
+      address?: CompanyCustomerAddress;
+    };
     onSaved: (cliente: CompanyCustomer) => void;
   }) => (
     <div>
       <p>
-        {initial.name} · {initial.phone} · {initial.addressLabel} · {initial.address.zip} ·{' '}
-        {initial.address.referenceNote}
+        {initial.name} · {initial.phone} · {initial.addressLabel} · {initial.address?.zip} ·{' '}
+        {initial.address?.referenceNote}
       </p>
       <button type="button" onClick={() => onSaved(CLIENTE)}>
         Cadastrar cliente
@@ -118,11 +123,11 @@ const ENTREGA: EnderecoDaEntrega = {
 };
 const VENDA = { cliente: 'Ana Souza', telefone: '33988776655', entrega: ENTREGA };
 
-function abrir(venda: StoreOrderCustomerSource = VENDA) {
+function abrir(venda: StoreOrderCustomerSource = VENDA, cadastrarRetirada = false) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <CadastroDaVenda venda={venda} />
+      <CadastroDaVenda venda={venda} cadastrarRetirada={cadastrarRetirada} />
     </QueryClientProvider>,
   );
 }
@@ -184,6 +189,17 @@ describe('Salvar cliente a partir da venda', () => {
 
     expect(screen.queryByText(/cadastro/)).not.toBeInTheDocument();
     expect(mocks.match).not.toHaveBeenCalled();
+  });
+
+  it('na retirada avulsa, oferece o cadastro com nome e telefone para completar o endereço', async () => {
+    mocks.match.mockResolvedValue({ customer: null });
+    abrir({ ...VENDA, entrega: null }, true);
+    const salvar = await screen.findByRole('button', { name: 'Salvar cliente' });
+    await waitFor(() => expect(salvar).toBeEnabled());
+    fireEvent.click(salvar);
+    expect(screen.getByText(/Ana Souza · 33988776655/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar cliente' }));
+    expect(await screen.findByText('Cliente já cadastrado.')).toBeInTheDocument();
   });
 
   it('sem CEP no pedido nem endereço da loja, diz como completar', async () => {

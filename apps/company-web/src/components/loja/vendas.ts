@@ -29,6 +29,7 @@ export const INTERVALO_DAS_VENDAS_MS = 10_000;
  */
 export type VendaNoPainel = Omit<VendaDaLoja, 'cadastro'> & {
   id: string;
+  avulso?: true;
   /** A corrida do MOTOboyCity que leva o pedido, quando há. */
   corrida: CorridaDoPedido | null;
   /** O que a loja precisa resolver na corrida. */
@@ -43,6 +44,7 @@ export function paraVenda(pedido: PedidoDaLoja): VendaNoPainel {
   return {
     id: pedido.id,
     numero: pedido.numero,
+    ...(pedido.avulso ? { avulso: pedido.avulso } : {}),
     modalidade: pedido.modalidade,
     etapa: pedido.etapa,
     historico: pedido.historico,

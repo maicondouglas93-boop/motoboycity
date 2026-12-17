@@ -17,7 +17,10 @@ import {
 
 interface Props {
   token: string;
-  initial?: CompanyCustomer | CustomerRegistrationPrefill;
+  initial?:
+    | CompanyCustomer
+    | (Pick<CustomerRegistrationPrefill, 'name' | 'phone' | 'cpf'> &
+        Partial<Pick<CustomerRegistrationPrefill, 'address' | 'addressLabel'>>);
   onSaved: (customer: CompanyCustomer) => void;
   onCancel: () => void;
 }
@@ -43,15 +46,15 @@ export function CustomerForm({ token, initial, onSaved, onCancel }: Props) {
   const [cpf, setCpf] = useState(initial?.cpf ?? '');
   const [phone, setPhone] = useState(initial?.phone ?? '');
   const [addressLabel, setAddressLabel] = useState(
-    initial && 'addressLabel' in initial ? initial.addressLabel : 'Principal',
+    initial && 'addressLabel' in initial ? (initial.addressLabel ?? 'Principal') : 'Principal',
   );
   const [addressSearch, setAddressSearch] = useState(
-    initial ? formatCustomerAddress(initial.address) : '',
+    initial?.address ? formatCustomerAddress(initial.address) : '',
   );
   const [address, setAddress] = useState<CompanyCustomerAddress | null>(initial?.address ?? null);
-  const [number, setNumber] = useState(initial?.address.number ?? '');
-  const [complement, setComplement] = useState(initial?.address.complement ?? '');
-  const [referenceNote, setReferenceNote] = useState(initial?.address.referenceNote ?? '');
+  const [number, setNumber] = useState(initial?.address?.number ?? '');
+  const [complement, setComplement] = useState(initial?.address?.complement ?? '');
+  const [referenceNote, setReferenceNote] = useState(initial?.address?.referenceNote ?? '');
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const mutation = useMutation({
