@@ -164,6 +164,7 @@ describe('DeliveriesService', () => {
   let googleMapsService: {
     getDistance: jest.Mock;
     geocode: jest.Mock;
+    confirmPartnerAddress: jest.Mock;
     localizar: jest.Mock;
     reverseGeocode: jest.Mock;
   };
@@ -255,6 +256,7 @@ describe('DeliveriesService', () => {
     googleMapsService = {
       getDistance: jest.fn(),
       geocode: jest.fn().mockResolvedValue(null),
+      confirmPartnerAddress: jest.fn().mockResolvedValue(null),
       localizar: jest.fn().mockResolvedValue(null),
       reverseGeocode: jest.fn().mockResolvedValue(null),
     };
@@ -4341,7 +4343,11 @@ describe('DeliveriesService', () => {
         });
         prisma.companyAddress.findFirst.mockResolvedValue(pickupAddress);
         googleMapsService.getDistance.mockResolvedValue({ distanceKm: 4.2, durationMinutes: 15 });
-        googleMapsService.geocode.mockResolvedValue({ lat: -20.155, lng: -41.621 });
+        googleMapsService.confirmPartnerAddress.mockResolvedValue({
+          routeDestination: { lat: -20.155, lng: -41.621 },
+          dropoffCoordinate: { lat: -20.155, lng: -41.621 },
+          precisao: 'ROOFTOP',
+        });
         pricingService.quote.mockResolvedValue({
           distanceFee: 6.3,
           subtotal: 11.3,
@@ -4391,10 +4397,17 @@ describe('DeliveriesService', () => {
           requiresReturn: true,
         });
         expect(dispatchService.assertConfigured).toHaveBeenCalledTimes(1);
-        expect(googleMapsService.geocode).toHaveBeenCalledTimes(1);
-        expect(googleMapsService.geocode).toHaveBeenCalledWith(expect.any(String), {
-          rejectPartialMatch: true,
-        });
+        expect(googleMapsService.confirmPartnerAddress).toHaveBeenCalledTimes(1);
+        expect(googleMapsService.confirmPartnerAddress).toHaveBeenCalledWith(
+          expect.objectContaining({
+            street: dropoffPayload.street,
+            number: dropoffPayload.number,
+            city: dropoffPayload.city,
+            state: dropoffPayload.state,
+            zip: dropoffPayload.zip,
+          }),
+        );
+        expect(googleMapsService.geocode).not.toHaveBeenCalled();
 
         const createdData = tx.delivery.create.mock.calls[0]?.[0]?.data as Record<string, unknown>;
         expect(createdData['id']).toBeUndefined();
@@ -4445,7 +4458,7 @@ describe('DeliveriesService', () => {
           regionId: 'region-1',
         });
         prisma.companyAddress.findFirst.mockResolvedValue(pickupAddress);
-        googleMapsService.geocode.mockResolvedValue(null);
+        googleMapsService.confirmPartnerAddress.mockResolvedValue(null);
 
         await expect(service.createFromPartner(basePartnerInput)).rejects.toMatchObject({
           response: expect.objectContaining({ code: 'UNROUTABLE_ADDRESS' }),
@@ -4455,6 +4468,143 @@ describe('DeliveriesService', () => {
         expect(pricingService.quote).not.toHaveBeenCalled();
         expect(prisma.$transaction).not.toHaveBeenCalled();
         expect(dispatchService.dispatchDelivery).not.toHaveBeenCalled();
+      });
+
+      it('aceita confirmação de rua (GEOMETRIC_CENTER) no Modo A para rota/preço e grava DROPOFF sem coordenadas', async () => {
+        prisma.company.findUnique.mockResolvedValue({
+          id: 'company-1',
+          status: 'ACTIVE',
+          regionId: 'region-1',
+        });
+        prisma.companyAddress.findFirst.mockResolvedValue(pickupAddress);
+        googleMapsService.confirmPartnerAddress.mockResolvedValue({
+          routeDestination: { lat: -20.1544, lng: -41.6255 },
+          dropoffCoordinate: null,
+          precisao: 'GEOMETRIC_CENTER',
+        });
+        googleMapsService.getDistance.mockResolvedValue({ distanceKm: 3.1, durationMinutes: 10 });
+        pricingService.quote.mockResolvedValue({
+          distanceFee: 4.5,
+          subtotal: 9.5,
+          returnValue: 0,
+          totalValue: 9.5,
+          driverValue: 7.6,
+          platformValue: 1.9,
+          surchargeLabel: null,
+          surchargeValue: 0,
+        });
+        tx.delivery.create.mockResolvedValue({ id: 'delivery-partner-street', status: 'AWAITING_DRIVER' });
+        prisma.delivery.findFirst.mockResolvedValue(
+          fullDeliveryRow({
+            id: 'delivery-partner-street',
+            displayNumber: 902,
+            totalValue: { toString: () => '9.50' },
+          }),
+        );
+
+        await service.createFromPartner({
+          ...basePartnerInput,
+          dropoffAddress: {
+            street: 'Avenida Antônio Florêncio Alvim',
+            number: '900',
+            city: 'LAJINHA',
+            state: 'MG',
+            zip: '36980000',
+          },
+        });
+
+        expect(googleMapsService.getDistance).toHaveBeenCalledWith({
+          origin: { address: expect.any(String) },
+          destination: { lat: -20.1544, lng: -41.6255 },
+        });
+        expect(googleMapsService.geocode).not.toHaveBeenCalled();
+
+        const createdAddresses = tx.deliveryAddress.createMany.mock.calls[0]?.[0]?.data as Array<
+          Record<string, unknown>
+        >;
+        expect(createdAddresses.find((addr) => addr['type'] === 'DROPOFF')).toMatchObject({
+          street: 'Avenida Antônio Florêncio Alvim',
+          number: '900',
+          lat: null,
+          lng: null,
+        });
+        expect(realtimeGateway.emitAdminActivity).toHaveBeenCalledWith(
+          expect.stringContaining('sem coordenadas'),
+        );
+      });
+
+      it('quoteFromPartner e createFromPartner preservam dropoffCoordinate=null e fazem fallback para tokens legados', async () => {
+        prisma.company.findUnique.mockResolvedValue({
+          id: 'company-1',
+          status: 'ACTIVE',
+          regionId: 'region-1',
+        });
+        prisma.companyAddress.findFirst.mockResolvedValue(pickupAddress);
+        googleMapsService.confirmPartnerAddress.mockResolvedValue({
+          routeDestination: { lat: -20.1544, lng: -41.6255 },
+          dropoffCoordinate: null,
+          precisao: 'GEOMETRIC_CENTER',
+        });
+        googleMapsService.getDistance.mockResolvedValue({ distanceKm: 3.1, durationMinutes: 10 });
+        pricingService.quote.mockResolvedValue({
+          distanceFee: 4.5,
+          subtotal: 9.5,
+          returnValue: 0,
+          totalValue: 9.5,
+          driverValue: 7.6,
+          platformValue: 1.9,
+          surchargeLabel: null,
+          surchargeValue: 0,
+        });
+
+        const quote = await service.quoteFromPartner({
+          companyId: 'company-1',
+          serviceTypeId: 'st-1',
+          requiresReturn: false,
+          dropoffAddress: {
+            street: 'Avenida Antônio Florêncio Alvim',
+            number: '900',
+            city: 'LAJINHA',
+            state: 'MG',
+            zip: '36980000',
+          },
+        });
+        expect(quote.destination).toEqual({ lat: -20.1544, lng: -41.6255 });
+        expect(quote.dropoffCoordinate).toBeNull();
+
+        tx.delivery.create
+          .mockResolvedValueOnce({ id: 'delivery-quote-street', status: 'AWAITING_DRIVER' })
+          .mockResolvedValueOnce({ id: 'delivery-quote-legacy', status: 'AWAITING_DRIVER' });
+        prisma.delivery.findFirst
+          .mockResolvedValueOnce(fullDeliveryRow({ id: 'delivery-quote-street' }))
+          .mockResolvedValueOnce(fullDeliveryRow({ id: 'delivery-quote-legacy' }));
+
+        await service.createFromPartner({
+          ...basePartnerInput,
+          quote,
+        });
+        const streetAddresses = tx.deliveryAddress.createMany.mock.calls[0]?.[0]?.data as Array<
+          Record<string, unknown>
+        >;
+        expect(streetAddresses.find((addr) => addr['type'] === 'DROPOFF')).toMatchObject({
+          lat: null,
+          lng: null,
+        });
+
+        // Token legado emitido antes da mudança não possui dropoffCoordinate
+        const legacyQuote = { ...quote };
+        delete legacyQuote.dropoffCoordinate;
+        await service.createFromPartner({
+          ...basePartnerInput,
+          quote: legacyQuote,
+        });
+        const legacyAddresses = tx.deliveryAddress.createMany.mock.calls[1]?.[0]?.data as Array<
+          Record<string, unknown>
+        >;
+        expect(legacyAddresses.find((addr) => addr['type'] === 'DROPOFF')).toMatchObject({
+          lat: -20.1544,
+          lng: -41.6255,
+        });
       });
 
       it('cria entrega no Modo B (destino desconhecido) com e sem referenceAddress, sem chamar Maps nem pricingService.quote', async () => {

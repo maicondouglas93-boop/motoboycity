@@ -205,8 +205,8 @@ A API usa um token autenticado e criptografado, limitado à empresa, ao parceiro
 
 1. O parceiro envia apenas o endereço textual completo em `dropoffAddress` (**nunca** `lat`/`lng`).
 2. `DeliveriesService.createFromPartner()` aciona o fluxo real:
-   - `GoogleMapsService.geocode()` confirma um ponto do endereço, com precisão de imóvel ou estimativa entre números da rua. Um resultado parcial ou sem essa precisão retorna `422 UNROUTABLE_ADDRESS` antes de cotar ou criar a entrega.
-   - `GoogleMapsService.getDistance()` calcula a distância entre o endereço primário da loja e o ponto confirmado da entrega, que também fica gravado no pedido.
+   - `GoogleMapsService.confirmPartnerAddress()` confirma o endereço estruturado: aceita o imóvel (`ROOFTOP`/`RANGE_INTERPOLATED`) na cidade/UF informada (inclusive com `partial_match` quando rua, número, cidade e UF conferem) ou, se o número não constar na base do Google, confirma a rua na mesma cidade/UF (`GEOMETRIC_CENTER`, com fallback sem número quando a primeira consulta cai em CEP geral/cidade `APPROXIMATE`). Quando apenas a rua é confirmada, o ponto da rua calcula rota e preço, mas o endereço de entrega é gravado com `lat/lng = null` (evitando bloqueio falso de proximidade para o motoboy). Resultado `APPROXIMATE`, rua divergente ou cidade/UF divergente retorna `422 UNROUTABLE_ADDRESS` antes de cotar ou criar a entrega.
+   - `GoogleMapsService.getDistance()` calcula a distância entre o endereço primário da loja e o ponto confirmado (imóvel ou rua).
    - `PricingService.quote()` calcula `totalValue`, `returnValue` (se `requiresReturn`) e taxa adicional vigente (`surchargeLabel`/`surchargeValue`).
 3. A resposta retorna `pricingStatus: 'CALCULATED'`, `distanceKm` e `totalValue`.
 

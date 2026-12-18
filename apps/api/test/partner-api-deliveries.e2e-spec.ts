@@ -18,6 +18,7 @@ import {
   GoogleMapsNoRouteError,
   GoogleMapsService,
   GoogleMapsTimeoutError,
+  type ConfirmedPartnerAddress,
   type Coordinate,
 } from './../src/maps/google-maps.service';
 import { PARTNER_API_REDIS } from './../src/partner-api/partner-api.constants';
@@ -46,9 +47,18 @@ const pickupLng = -41.74;
 const defaultDropoffCoord = { lat: -20.155, lng: -41.745 };
 const defaultDistance = { distanceKm: 5, durationMinutes: 15 };
 
+const defaultConfirmedDropoff: ConfirmedPartnerAddress = {
+  routeDestination: defaultDropoffCoord,
+  dropoffCoordinate: defaultDropoffCoord,
+  precisao: 'ROOFTOP',
+};
+
 const mapsStub = {
   getDistance: jest.fn(async () => defaultDistance),
   geocode: jest.fn(async (): Promise<Coordinate | null> => defaultDropoffCoord),
+  confirmPartnerAddress: jest.fn(
+    async (): Promise<ConfirmedPartnerAddress | null> => defaultConfirmedDropoff,
+  ),
   localizar: jest.fn(async () => null),
   reverseGeocode: jest.fn(async () => null),
 };
@@ -56,6 +66,7 @@ const mapsStub = {
 function restaurarMaps(): void {
   mapsStub.getDistance.mockReset().mockResolvedValue(defaultDistance);
   mapsStub.geocode.mockReset().mockResolvedValue(defaultDropoffCoord);
+  mapsStub.confirmPartnerAddress.mockReset().mockResolvedValue(defaultConfirmedDropoff);
   mapsStub.localizar.mockReset().mockResolvedValue(null);
   mapsStub.reverseGeocode.mockReset().mockResolvedValue(null);
 }
@@ -1779,9 +1790,12 @@ describe('Partner API Deliveries, Concurrency, Isolation & Failure Modes (e2e)',
         origin: { address: expect.stringContaining('Av. Presidente Vargas') },
         destination: defaultDropoffCoord,
       });
-      expect(mapsStub.geocode).toHaveBeenCalledWith(expect.stringContaining('Rua Parceiro 61'), {
-        rejectPartialMatch: true,
-      });
+      expect(mapsStub.confirmPartnerAddress).toHaveBeenCalledWith(
+        expect.objectContaining({
+          street: expect.stringContaining('Rua Parceiro 61'),
+        }),
+      );
+      expect(mapsStub.geocode).not.toHaveBeenCalled();
       expect(created.body.pricingStatus).toBe('CALCULATED');
       expect(created.body.totalValue).toBe(12.5);
 
@@ -2027,10 +2041,55 @@ describe('Partner API Deliveries, Concurrency, Isolation & Failure Modes (e2e)',
       ).toHaveLength(0);
     });
 
+    it('Modo A: confirma rua sem número mapeado (Av. Antônio Florêncio Alvim, 900) em quotes e deliveries gravando DROPOFF sem coordenadas', async () => {
+      const externalOrderId = `MODOA-STREET-${uniqueSuffix}`;
+      const streetAddress = {
+        street: 'Avenida Antônio Florêncio Alvim',
+        number: '900',
+        city: 'LAJINHA',
+        state: 'MG',
+        zip: '36980000',
+      };
+      const streetPoint = { lat: -20.1544, lng: -41.6255 };
+      mapsStub.confirmPartnerAddress.mockResolvedValueOnce({
+        routeDestination: streetPoint,
+        dropoffCoordinate: null,
+        precisao: 'GEOMETRIC_CENTER',
+      });
+
+      const created = await request(app.getHttpServer())
+        .post('/partner/v1/deliveries')
+        .set('Authorization', `Bearer ${inovaCompanyAKey}`)
+        .send({
+          externalOrderId,
+          destinationKnownAtCreation: true,
+          dropoffAddress: streetAddress,
+          recipientName: 'Cliente Trecho Novo',
+        })
+        .expect(201);
+
+      const deliveryId = created.body.id as string;
+      expect(created.body.pricingStatus).toBe('CALCULATED');
+      expect(created.body.totalValue).toBe(12.5);
+      expect(mapsStub.getDistance).toHaveBeenCalledWith({
+        origin: { address: expect.stringContaining('Av. Presidente Vargas') },
+        destination: streetPoint,
+      });
+      const savedDropoff = await prisma.deliveryAddress.findFirstOrThrow({
+        where: { deliveryId, type: 'DROPOFF' },
+      });
+      expect(savedDropoff.street).toBe('Avenida Antônio Florêncio Alvim');
+      expect(savedDropoff.number).toBe('900');
+      expect(savedDropoff.lat).toBeNull();
+      expect(savedDropoff.lng).toBeNull();
+
+      await releaseDelivery(deliveryId);
+    });
+
     it('Modo A: rejeita endereço não confirmado e aceita o pedido após correção', async () => {
       const externalOrderId = `MAPS-UNCONFIRMED-${uniqueSuffix}`;
       const idempotencyKey = `idem-${externalOrderId}`;
-      mapsStub.geocode.mockResolvedValueOnce(null);
+      mapsStub.confirmPartnerAddress.mockResolvedValueOnce(null);
 
       const rejected = await request(app.getHttpServer())
         .post('/partner/v1/deliveries')
@@ -2067,7 +2126,7 @@ describe('Partner API Deliveries, Concurrency, Isolation & Failure Modes (e2e)',
 
     it('Modo A: timeout na localização retorna 503 sem chamar cálculo da rota', async () => {
       const extGeocodeFail = `MAPS-GEOCODE-${uniqueSuffix}`;
-      mapsStub.geocode.mockRejectedValueOnce(new GoogleMapsTimeoutError());
+      mapsStub.confirmPartnerAddress.mockRejectedValueOnce(new GoogleMapsTimeoutError());
       const geocodeFailRes = await request(app.getHttpServer())
         .post('/partner/v1/deliveries')
         .set('Authorization', `Bearer ${inovaCompanyAKey}`)

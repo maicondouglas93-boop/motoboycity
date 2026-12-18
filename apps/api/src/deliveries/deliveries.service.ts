@@ -336,6 +336,7 @@ interface KnownDestinationPrice {
 export interface PartnerQuotePrice extends KnownDestinationPrice {
   destination: Coordinate;
   pickupAddress: string;
+  dropoffCoordinate?: Coordinate | null;
 }
 
 export interface CancelPartnerDeliveryDomainInput {
@@ -566,14 +567,19 @@ export class DeliveriesService {
     await this.assertCanLaunchDelivery(company.regionId, input.scheduledAt);
 
     const pickupAddress = this.formatAddress(pickup);
-    const destination = await this.confirmPartnerDestination(this.formatAddress(input.dropoffAddress));
-    const price = await this.quoteKnownDestination(pickupAddress, destination, {
+    const confirmed = await this.confirmPartnerDestination(input.dropoffAddress);
+    const price = await this.quoteKnownDestination(pickupAddress, confirmed.routeDestination, {
       companyId: company.id,
       regionId: company.regionId,
       serviceTypeId: input.serviceTypeId,
       requiresReturn: input.requiresReturn,
     });
-    return { ...price, pickupAddress, destination };
+    return {
+      ...price,
+      pickupAddress,
+      destination: confirmed.routeDestination,
+      dropoffCoordinate: confirmed.dropoffCoordinate,
+    };
   }
 
   private async resolvePartnerCompany(companyId: string, serviceTypeId: string) {
@@ -621,21 +627,36 @@ export class DeliveriesService {
     return address;
   }
 
-  private async confirmPartnerDestination(address: string): Promise<Coordinate> {
-    let point: Coordinate | null;
+  private async confirmPartnerDestination(
+    dropoff: PartnerDropoffAddressInput,
+  ): Promise<{ routeDestination: Coordinate; dropoffCoordinate: Coordinate | null }> {
+    let confirmed: { routeDestination: Coordinate; dropoffCoordinate: Coordinate | null } | null;
     try {
-      point = await this.googleMapsService.geocode(address, { rejectPartialMatch: true });
+      if (typeof this.googleMapsService.confirmPartnerAddress === 'function') {
+        const match = await this.googleMapsService.confirmPartnerAddress(dropoff);
+        confirmed = match
+          ? {
+              routeDestination: match.routeDestination,
+              dropoffCoordinate: match.dropoffCoordinate,
+            }
+          : null;
+      } else {
+        const point = await this.googleMapsService.geocode(this.formatAddress(dropoff), {
+          rejectPartialMatch: true,
+        });
+        confirmed = point ? { routeDestination: point, dropoffCoordinate: point } : null;
+      }
     } catch (error) {
       this.throwRouteFailure(error);
     }
-    if (!point) {
+    if (!confirmed) {
       throw new UnprocessableEntityException({
         code: 'UNROUTABLE_ADDRESS',
         message:
           'Não foi possível confirmar o endereço de entrega. Confira rua, número, cidade, UF e CEP e reenvie.',
       });
     }
-    return point;
+    return confirmed;
   }
 
   private async quoteKnownDestination(
@@ -1184,7 +1205,10 @@ export class DeliveriesService {
 
     const destinationKnownAtCreation = payload.destinationKnownAtCreation ?? true;
     let price: KnownDestinationPrice | null = null;
-    let partnerDestination: Coordinate | null = null;
+    let partnerConfirmed: {
+      routeDestination: Coordinate;
+      dropoffCoordinate: Coordinate | null;
+    } | null = null;
 
     if (destinationKnownAtCreation) {
       const origin = this.formatAddress(pickupAddress);
@@ -1198,15 +1222,27 @@ export class DeliveriesService {
           });
         }
         price = acceptedQuote;
-        partnerDestination = acceptedQuote.destination;
+        partnerConfirmed = {
+          routeDestination: acceptedQuote.destination,
+          dropoffCoordinate:
+            acceptedQuote.dropoffCoordinate === undefined
+              ? acceptedQuote.destination
+              : acceptedQuote.dropoffCoordinate,
+        };
       } else {
-        partnerDestination = system?.partnerApi ? await this.confirmPartnerDestination(address) : null;
-        price = await this.quoteKnownDestination(origin, partnerDestination ?? { address }, {
-          companyId: company.id,
-          regionId: company.regionId,
-          serviceTypeId: payload.serviceTypeId,
-          requiresReturn: payload.requiresReturn ?? false,
-        });
+        partnerConfirmed = system?.partnerApi
+          ? await this.confirmPartnerDestination(payload.dropoffAddress!)
+          : null;
+        price = await this.quoteKnownDestination(
+          origin,
+          partnerConfirmed ? partnerConfirmed.routeDestination : { address },
+          {
+            companyId: company.id,
+            regionId: company.regionId,
+            serviceTypeId: payload.serviceTypeId,
+            requiresReturn: payload.requiresReturn ?? false,
+          },
+        );
       }
     }
 
@@ -1219,11 +1255,22 @@ export class DeliveriesService {
      * Fora da transacao de proposito: geocodificar e chamada de rede, e segurar
      * uma transacao aberta esperando o Google prenderia conexao do banco.
      */
-    const coordenadaDoDestino =
-      partnerDestination ??
-      (destinationKnownAtCreation
-        ? await this.resolverCoordenadaDoDestino(payload.dropoffAddress!)
-        : { lat: null, lng: null });
+    let coordenadaDoDestino: { lat: number | null; lng: number | null };
+    if (partnerConfirmed) {
+      if (partnerConfirmed.dropoffCoordinate) {
+        coordenadaDoDestino = partnerConfirmed.dropoffCoordinate;
+      } else {
+        this.avisarDestinoSemCoordenada(
+          this.formatAddress(payload.dropoffAddress!),
+          'o Google localizou a rua, mas não o número exato do imóvel',
+        );
+        coordenadaDoDestino = { lat: null, lng: null };
+      }
+    } else if (destinationKnownAtCreation) {
+      coordenadaDoDestino = await this.resolverCoordenadaDoDestino(payload.dropoffAddress!);
+    } else {
+      coordenadaDoDestino = { lat: null, lng: null };
+    }
     const companyCustomerId = await this.resolveCompanyCustomerId(
       company.id,
       payload.recipientPhone,

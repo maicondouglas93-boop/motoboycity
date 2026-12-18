@@ -76,6 +76,20 @@ export interface PontoLocalizado extends Coordinate {
   precisao: PrecisaoDoPonto;
 }
 
+export interface StructuredAddressQuery {
+  street: string;
+  number: string;
+  city: string;
+  state: string;
+  zip: string;
+}
+
+export interface ConfirmedPartnerAddress {
+  routeDestination: Coordinate;
+  dropoffCoordinate: Coordinate | null;
+  precisao: Exclude<PrecisaoDoPonto, 'APPROXIMATE'>;
+}
+
 interface GeocodeOptions {
   rejectPartialMatch?: boolean;
 }
@@ -91,6 +105,7 @@ interface GeocodeApiResponse {
   results?: Array<{
     formatted_address?: string;
     partial_match?: boolean;
+    types?: string[];
     address_components?: Array<{
       long_name: string;
       short_name: string;
@@ -104,6 +119,223 @@ interface GeocodeApiResponse {
 }
 
 type GeocodeResult = NonNullable<GeocodeApiResponse['results']>[number];
+
+const STREET_TYPE_TOKENS = new Set([
+  'r',
+  'rua',
+  'av',
+  'avenida',
+  'pc',
+  'pca',
+  'praca',
+  'tv',
+  'trav',
+  'travessa',
+  'al',
+  'alameda',
+  'rod',
+  'rodovia',
+  'est',
+  'estr',
+  'estrada',
+  'bc',
+  'beco',
+  'lgo',
+  'largo',
+  'vl',
+  'vila',
+  'ld',
+  'ladeira',
+  'via',
+  'servidao',
+  'jd',
+  'jardim',
+  'pq',
+  'parque',
+]);
+
+const STREET_TOKEN_ALIASES: Record<string, string> = {
+  dr: 'doutor',
+  dra: 'doutora',
+  prof: 'professor',
+  profa: 'professora',
+  pe: 'padre',
+  pr: 'pastor',
+  mons: 'monsenhor',
+  cel: 'coronel',
+  gen: 'general',
+  maj: 'major',
+  cap: 'capitao',
+  ten: 'tenente',
+  sgt: 'sargento',
+  mal: 'marechal',
+  alm: 'almirante',
+  brig: 'brigadeiro',
+  pres: 'presidente',
+  gov: 'governador',
+  sen: 'senador',
+  dep: 'deputado',
+  ver: 'vereador',
+  pref: 'prefeito',
+  min: 'ministro',
+  des: 'desembargador',
+  cons: 'conselheiro',
+  eng: 'engenheiro',
+  sto: 'santo',
+  sta: 'santa',
+  sr: 'senhor',
+  sra: 'senhora',
+  primeiro: '1',
+  '1o': '1',
+  '1a': '1',
+  segundo: '2',
+  terceiro: '3',
+  quarto: '4',
+  quinto: '5',
+  sexto: '6',
+  setimo: '7',
+  sete: '7',
+  oitavo: '8',
+  nono: '9',
+  decimo: '10',
+  treze: '13',
+  quinze: '15',
+  vinte: '20',
+  trinta: '30',
+};
+
+const STREET_STOPWORDS = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+
+function normalizeComparisonText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function normalizeStreetTokens(street: string): string[] {
+  const normalized = normalizeComparisonText(street);
+  if (!normalized) return [];
+  const rawTokens = normalized.split(' ').filter(Boolean);
+
+  let start = 0;
+  while (rawTokens.length - start > 1 && STREET_TYPE_TOKENS.has(rawTokens[start]!)) {
+    start += 1;
+  }
+
+  const mapped = rawTokens
+    .slice(start)
+    .map((token) => STREET_TOKEN_ALIASES[token] ?? token);
+
+  const withoutStopwords = mapped.filter((token) => !STREET_STOPWORDS.has(token));
+  return withoutStopwords.length > 0 ? withoutStopwords : mapped;
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  const curr = new Array<number>(b.length + 1).fill(0);
+
+  for (let i = 1; i <= a.length; i += 1) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j]! + 1, curr[j - 1]! + 1, prev[j - 1]! + cost);
+    }
+    for (let j = 0; j <= b.length; j += 1) {
+      prev[j] = curr[j]!;
+    }
+  }
+  return prev[b.length]!;
+}
+
+function tokensEquivalent(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a.length >= 5 && b.length >= 5 && !/^\d+$/.test(a) && !/^\d+$/.test(b)) {
+    return levenshteinDistance(a, b) <= 1;
+  }
+  return false;
+}
+
+function streetTokensMatch(expectedTokens: string[], candidateTokens: string[]): boolean {
+  if (expectedTokens.length === 0 || candidateTokens.length === 0) return false;
+  const shorter = expectedTokens.length <= candidateTokens.length ? expectedTokens : candidateTokens;
+  const longer = expectedTokens.length <= candidateTokens.length ? candidateTokens : expectedTokens;
+
+  const used = new Set<number>();
+  let matchedCount = 0;
+  for (const token of shorter) {
+    const idx = longer.findIndex((cand, i) => !used.has(i) && tokensEquivalent(token, cand));
+    if (idx !== -1) {
+      used.add(idx);
+      matchedCount += 1;
+    }
+  }
+
+  if (matchedCount === shorter.length) return true;
+  return shorter.length >= 3 && matchedCount >= 2 && matchedCount / shorter.length >= 0.66;
+}
+
+function matchesState(result: GeocodeResult, expectedState: string): boolean {
+  const target = normalizeComparisonText(expectedState);
+  if (!target) return false;
+  const components = result.address_components?.filter((item) =>
+    item.types.includes('administrative_area_level_1'),
+  );
+  if (!components || components.length === 0) return false;
+  return components.some(
+    (item) =>
+      normalizeComparisonText(item.short_name) === target ||
+      normalizeComparisonText(item.long_name) === target,
+  );
+}
+
+function matchesCity(result: GeocodeResult, expectedCity: string): boolean {
+  const target = normalizeComparisonText(expectedCity);
+  if (!target) return false;
+  const components = result.address_components?.filter(
+    (item) =>
+      item.types.includes('administrative_area_level_2') || item.types.includes('locality'),
+  );
+  if (!components || components.length === 0) return false;
+  return components.some(
+    (item) =>
+      normalizeComparisonText(item.long_name) === target ||
+      normalizeComparisonText(item.short_name) === target,
+  );
+}
+
+function matchesStreet(result: GeocodeResult, expectedStreet: string): boolean {
+  const route = result.address_components?.find((item) => item.types.includes('route'));
+  if (!route) return false;
+  const expectedTokens = normalizeStreetTokens(expectedStreet);
+  if (expectedTokens.length === 0) return false;
+  return (
+    streetTokensMatch(expectedTokens, normalizeStreetTokens(route.long_name)) ||
+    streetTokensMatch(expectedTokens, normalizeStreetTokens(route.short_name))
+  );
+}
+
+function matchesStreetNumber(result: GeocodeResult, expectedNumber: string): boolean {
+  const target = normalizeComparisonText(expectedNumber).replace(/ /g, '');
+  if (!target) return false;
+  const component = result.address_components?.find((item) => item.types.includes('street_number'));
+  if (!component) return false;
+  return (
+    normalizeComparisonText(component.long_name).replace(/ /g, '') === target ||
+    normalizeComparisonText(component.short_name).replace(/ /g, '') === target
+  );
+}
+
+function resolvePrecisao(locationType: string | undefined): PrecisaoDoPonto {
+  const declarada = locationType ?? '';
+  return declarada === 'ROOFTOP' ||
+    declarada === 'RANGE_INTERPOLATED' ||
+    declarada === 'GEOMETRIC_CENTER'
+    ? declarada
+    : 'APPROXIMATE';
+}
 
 function addressComponent(
   result: GeocodeResult,
@@ -209,17 +441,7 @@ export class GoogleMapsService {
     return { lat: ponto.lat, lng: ponto.lng };
   }
 
-  /**
-   * O ponto que o Google achou para o endereço, COM a precisão dele — `geocode`
-   * só devolve o que serve para conferir presença (imóvel), e por isso joga fora
-   * o que serve para cobrar: a rua achada sem o número (`GEOMETRIC_CENTER`) erra
-   * por algumas dezenas de metros, e o quilômetro cobrado não sente. Já
-   * `APPROXIMATE` é o Google dizendo que não achou a rua e devolveu o bairro, o
-   * CEP ou a cidade: cobrar por ele é cobrar por um lugar qualquer.
-   *
-   * `null`: o Google não achou nada. Lança só falha de infraestrutura.
-   */
-  async localizar(address: string, options?: GeocodeOptions): Promise<PontoLocalizado | null> {
+  private async fetchGeocodeResults(address: string): Promise<GeocodeResult[]> {
     const apiKey = this.resolveApiKey();
 
     const url = new URL(GEOCODE_ENDPOINT);
@@ -251,14 +473,29 @@ export class GoogleMapsService {
     const body = (await response.json()) as GeocodeApiResponse;
 
     // ZERO_RESULTS e resposta legitima: o endereco nao existe para o Google.
-    if (body.status === 'ZERO_RESULTS') return null;
+    if (body.status === 'ZERO_RESULTS') return [];
     if (body.status !== 'OK') {
       throw new GoogleMapsApiError(
         `Geocodificação retornou erro: ${body.error_message ?? body.status}`,
       );
     }
 
-    const resultado = body.results?.[0];
+    return body.results ?? [];
+  }
+
+  /**
+   * O ponto que o Google achou para o endereço, COM a precisão dele — `geocode`
+   * só devolve o que serve para conferir presença (imóvel), e por isso joga fora
+   * o que serve para cobrar: a rua achada sem o número (`GEOMETRIC_CENTER`) erra
+   * por algumas dezenas de metros, e o quilômetro cobrado não sente. Já
+   * `APPROXIMATE` é o Google dizendo que não achou a rua e devolveu o bairro, o
+   * CEP ou a cidade: cobrar por ele é cobrar por um lugar qualquer.
+   *
+   * `null`: o Google não achou nada. Lança só falha de infraestrutura.
+   */
+  async localizar(address: string, options?: GeocodeOptions): Promise<PontoLocalizado | null> {
+    const results = await this.fetchGeocodeResults(address);
+    const resultado = results[0];
     if (options?.rejectPartialMatch && resultado?.partial_match) return null;
 
     const geometria = resultado?.geometry;
@@ -266,15 +503,86 @@ export class GoogleMapsService {
     if (!local) return null;
 
     // Sem precisao declarada, vale o pior caso: ninguem sabe o quao longe esta.
-    const declarada = geometria?.location_type ?? '';
-    const precisao: PrecisaoDoPonto =
-      declarada === 'ROOFTOP' ||
-      declarada === 'RANGE_INTERPOLATED' ||
-      declarada === 'GEOMETRIC_CENTER'
-        ? declarada
-        : 'APPROXIMATE';
+    const precisao = resolvePrecisao(geometria?.location_type);
 
     return { lat: local.lat, lng: local.lng, precisao };
+  }
+
+  /**
+   * Confirma um endereço estruturado do Modo A da Partner API.
+   *
+   * 1) Se o Google confirmar o imóvel (`ROOFTOP`/`RANGE_INTERPOLATED`) na cidade/UF,
+   *    devolve a mesma coordenada para rota/preço e conferência de proximidade.
+   * 2) Se o número não existir na base do Google, mas a rua for confirmada na
+   *    mesma cidade/UF (`GEOMETRIC_CENTER`), aceita o ponto da rua para rota/preço
+   *    e deixa `dropoffCoordinate = null` para não bloquear o motoboy por raio.
+   * 3) Nunca aceita `APPROXIMATE` (centro da cidade/CEP geral) nem rua/cidade divergente.
+   */
+  async confirmPartnerAddress(
+    input: StructuredAddressQuery,
+  ): Promise<ConfirmedPartnerAddress | null> {
+    const evaluateResults = (
+      results: GeocodeResult[],
+      allowBuildingCoordinate: boolean,
+    ): ConfirmedPartnerAddress | null => {
+      if (allowBuildingCoordinate) {
+        for (const res of results) {
+          const local = res.geometry?.location;
+          if (!local) continue;
+          const precisao = resolvePrecisao(res.geometry?.location_type);
+          if (precisao !== 'ROOFTOP' && precisao !== 'RANGE_INTERPOLATED') continue;
+
+          if (!res.partial_match) {
+            if (
+              res.address_components &&
+              res.address_components.length > 0 &&
+              (!matchesState(res, input.state) || !matchesCity(res, input.city))
+            ) {
+              continue;
+            }
+            const coord = { lat: local.lat, lng: local.lng };
+            return { routeDestination: coord, dropoffCoordinate: coord, precisao };
+          }
+
+          if (
+            matchesState(res, input.state) &&
+            matchesCity(res, input.city) &&
+            matchesStreet(res, input.street) &&
+            matchesStreetNumber(res, input.number)
+          ) {
+            const coord = { lat: local.lat, lng: local.lng };
+            return { routeDestination: coord, dropoffCoordinate: coord, precisao };
+          }
+        }
+      }
+
+      for (const res of results) {
+        const local = res.geometry?.location;
+        if (!local) continue;
+        const precisao = resolvePrecisao(res.geometry?.location_type);
+        if (precisao === 'APPROXIMATE') continue;
+        if (
+          matchesState(res, input.state) &&
+          matchesCity(res, input.city) &&
+          matchesStreet(res, input.street)
+        ) {
+          return {
+            routeDestination: { lat: local.lat, lng: local.lng },
+            dropoffCoordinate: null,
+            precisao,
+          };
+        }
+      }
+
+      return null;
+    };
+
+    const fullQuery = `${input.street}, ${input.number}, ${input.city} - ${input.state}, ${input.zip}`;
+    const firstMatch = evaluateResults(await this.fetchGeocodeResults(fullQuery), true);
+    if (firstMatch) return firstMatch;
+
+    const streetOnlyQuery = `${input.street}, ${input.city} - ${input.state}`;
+    return evaluateResults(await this.fetchGeocodeResults(streetOnlyQuery), false);
   }
 
   /**

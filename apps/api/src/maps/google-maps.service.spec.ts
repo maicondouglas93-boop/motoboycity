@@ -180,6 +180,255 @@ describe('GoogleMapsService', () => {
     });
   });
 
+  describe('confirmPartnerAddress', () => {
+    const lajinhaQuery = {
+      street: 'Avenida Antônio Florêncio Alvim',
+      number: '900',
+      city: 'LAJINHA',
+      state: 'MG',
+      zip: '36980000',
+    };
+
+    function component(longName: string, shortName: string, types: string[]) {
+      return { long_name: longName, short_name: shortName, types };
+    }
+
+    function geocodeResult(params: {
+      locationType: string;
+      partialMatch?: boolean;
+      lat?: number;
+      lng?: number;
+      routeLong?: string;
+      routeShort?: string;
+      streetNumber?: string;
+      city?: string;
+      state?: string;
+      includeComponents?: boolean;
+    }) {
+      const components =
+        params.includeComponents === false
+          ? undefined
+          : [
+              ...(params.routeLong
+                ? [component(params.routeLong, params.routeShort ?? params.routeLong, ['route'])]
+                : []),
+              ...(params.streetNumber
+                ? [component(params.streetNumber, params.streetNumber, ['street_number'])]
+                : []),
+              component(params.city ?? 'Lajinha', params.city ?? 'Lajinha', [
+                'administrative_area_level_2',
+              ]),
+              component(params.state === 'SP' ? 'São Paulo' : 'Minas Gerais', params.state ?? 'MG', [
+                'administrative_area_level_1',
+              ]),
+            ];
+      return {
+        partial_match: params.partialMatch,
+        ...(components ? { address_components: components } : {}),
+        geometry: {
+          location: { lat: params.lat ?? -20.1522, lng: params.lng ?? -41.6232 },
+          location_type: params.locationType,
+        },
+      };
+    }
+
+    it('aceita imóvel ROOFTOP/RANGE_INTERPOLATED exato em 1 chamada', async () => {
+      config.get.mockReturnValue('fake-api-key');
+      fetchSpy.mockResolvedValueOnce(
+        jsonResponse({
+          status: 'OK',
+          results: [
+            geocodeResult({
+              locationType: 'ROOFTOP',
+              routeLong: 'Avenida Antônio Florêncio Alvim',
+              routeShort: 'Av. Antônio Florêncio Alvim',
+              streetNumber: '630',
+              lat: -20.1511,
+              lng: -41.6222,
+            }),
+          ],
+        }),
+      );
+
+      await expect(
+        service.confirmPartnerAddress({ ...lajinhaQuery, number: '630' }),
+      ).resolves.toEqual({
+        routeDestination: { lat: -20.1511, lng: -41.6222 },
+        dropoffCoordinate: { lat: -20.1511, lng: -41.6222 },
+        precisao: 'ROOFTOP',
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('aceita rua confirmada (Av. Antônio Florêncio Alvim, 900) com GEOMETRIC_CENTER e partial_match deixando dropoffCoordinate=null', async () => {
+      config.get.mockReturnValue('fake-api-key');
+      fetchSpy.mockResolvedValueOnce(
+        jsonResponse({
+          status: 'OK',
+          results: [
+            geocodeResult({
+              locationType: 'GEOMETRIC_CENTER',
+              partialMatch: true,
+              routeLong: 'Avenida Antônio Florêncio Alvim',
+              routeShort: 'Av. Antônio Florêncio Alvim',
+              lat: -20.1544,
+              lng: -41.6255,
+            }),
+          ],
+        }),
+      );
+
+      await expect(service.confirmPartnerAddress(lajinhaQuery)).resolves.toEqual({
+        routeDestination: { lat: -20.1544, lng: -41.6255 },
+        dropoffCoordinate: null,
+        precisao: 'GEOMETRIC_CENTER',
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('faz fallback sem número quando a 1ª busca cai no CEP 36980-000 (APPROXIMATE) e confirma a rua na 2ª busca', async () => {
+      config.get.mockReturnValue('fake-api-key');
+      fetchSpy
+        .mockResolvedValueOnce(
+          jsonResponse({
+            status: 'OK',
+            results: [
+              geocodeResult({
+                locationType: 'APPROXIMATE',
+                partialMatch: true,
+                lat: -20.15,
+                lng: -41.62,
+              }),
+            ],
+          }),
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({
+            status: 'OK',
+            results: [
+              geocodeResult({
+                locationType: 'GEOMETRIC_CENTER',
+                routeLong: 'Avenida Antônio Florêncio Alvim',
+                routeShort: 'Av. Antônio Florêncio Alvim',
+                lat: -20.1544,
+                lng: -41.6255,
+              }),
+            ],
+          }),
+        );
+
+      await expect(service.confirmPartnerAddress(lajinhaQuery)).resolves.toEqual({
+        routeDestination: { lat: -20.1544, lng: -41.6255 },
+        dropoffCoordinate: null,
+        precisao: 'GEOMETRIC_CENTER',
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      const secondUrl = fetchSpy.mock.calls[1]?.[0] as URL;
+      expect(secondUrl.searchParams.get('address')).toBe(
+        'Avenida Antônio Florêncio Alvim, LAJINHA - MG',
+      );
+    });
+
+    it('aceita ROOFTOP com partial_match quando rua, número, cidade e UF conferem', async () => {
+      config.get.mockReturnValue('fake-api-key');
+      fetchSpy.mockResolvedValueOnce(
+        jsonResponse({
+          status: 'OK',
+          results: [
+            geocodeResult({
+              locationType: 'ROOFTOP',
+              partialMatch: true,
+              routeLong: 'Avenida Antônio Florêncio Alvim',
+              routeShort: 'Av. Antônio Florêncio Alvim',
+              streetNumber: '900',
+              lat: -20.1566,
+              lng: -41.6277,
+            }),
+          ],
+        }),
+      );
+
+      await expect(service.confirmPartnerAddress(lajinhaQuery)).resolves.toEqual({
+        routeDestination: { lat: -20.1566, lng: -41.6277 },
+        dropoffCoordinate: { lat: -20.1566, lng: -41.6277 },
+        precisao: 'ROOFTOP',
+      });
+    });
+
+    it('recusa APPROXIMATE, rua diferente (São José vs São João, A vs B, Inexistente vs Principal) e cidade divergente', async () => {
+      config.get.mockReturnValue('fake-api-key');
+
+      // 1. Apenas centro da cidade (APPROXIMATE) nas duas chamadas
+      fetchSpy
+        .mockResolvedValueOnce(
+          jsonResponse({ status: 'OK', results: [geocodeResult({ locationType: 'APPROXIMATE' })] }),
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({ status: 'OK', results: [geocodeResult({ locationType: 'APPROXIMATE' })] }),
+        );
+      await expect(service.confirmPartnerAddress(lajinhaQuery)).resolves.toBeNull();
+
+      // 2. Rua São José vs Rua São João
+      const saoJose = { ...lajinhaQuery, street: 'Rua São José' };
+      const saoJoaoResult = jsonResponse({
+        status: 'OK',
+        results: [geocodeResult({ locationType: 'GEOMETRIC_CENTER', routeLong: 'Rua São João' })],
+      });
+      fetchSpy.mockResolvedValueOnce(saoJoaoResult).mockResolvedValueOnce(saoJoaoResult);
+      await expect(service.confirmPartnerAddress(saoJose)).resolves.toBeNull();
+
+      // 3. Rua A vs Rua B
+      const ruaA = { ...lajinhaQuery, street: 'Rua A' };
+      const ruaBResult = jsonResponse({
+        status: 'OK',
+        results: [geocodeResult({ locationType: 'GEOMETRIC_CENTER', routeLong: 'Rua B' })],
+      });
+      fetchSpy.mockResolvedValueOnce(ruaBResult).mockResolvedValueOnce(ruaBResult);
+      await expect(service.confirmPartnerAddress(ruaA)).resolves.toBeNull();
+
+      // 4. Rua Inexistente vs Rua Principal
+      const inexistente = { ...lajinhaQuery, street: 'Rua Inexistente' };
+      const principalResult = jsonResponse({
+        status: 'OK',
+        results: [geocodeResult({ locationType: 'GEOMETRIC_CENTER', routeLong: 'Rua Principal' })],
+      });
+      fetchSpy.mockResolvedValueOnce(principalResult).mockResolvedValueOnce(principalResult);
+      await expect(service.confirmPartnerAddress(inexistente)).resolves.toBeNull();
+
+      // 5. Cidade divergente (Manhuaçu vs Lajinha)
+      const outraCidade = jsonResponse({
+        status: 'OK',
+        results: [
+          geocodeResult({
+            locationType: 'GEOMETRIC_CENTER',
+            routeLong: 'Avenida Antônio Florêncio Alvim',
+            city: 'Manhuaçu',
+          }),
+        ],
+      });
+      fetchSpy.mockResolvedValueOnce(outraCidade).mockResolvedValueOnce(outraCidade);
+      await expect(service.confirmPartnerAddress(lajinhaQuery)).resolves.toBeNull();
+    });
+
+    it('propaga GoogleMapsTimeoutError e GoogleMapsApiError', async () => {
+      config.get.mockReturnValue('fake-api-key');
+
+      const abortErr = new Error('aborted');
+      abortErr.name = 'AbortError';
+      fetchSpy.mockRejectedValueOnce(abortErr);
+      await expect(service.confirmPartnerAddress(lajinhaQuery)).rejects.toBeInstanceOf(
+        GoogleMapsTimeoutError,
+      );
+
+      fetchSpy.mockResolvedValueOnce(
+        jsonResponse({ status: 'REQUEST_DENIED', error_message: 'chave recusada' }),
+      );
+      await expect(service.confirmPartnerAddress(lajinhaQuery)).rejects.toBeInstanceOf(
+        GoogleMapsApiError,
+      );
+    });
+  });
+
   describe('reverseGeocode', () => {
     it('separa rua, numero, cidade, UF e CEP da coordenada final', async () => {
       config.get.mockReturnValue('fake-api-key');

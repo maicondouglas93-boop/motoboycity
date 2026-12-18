@@ -87,9 +87,16 @@ const farFromPickup = { lat: -20.3, lng: -41.9, accuracy: 8 };
 const defaultDropoffCoord = { lat: -20.155, lng: -41.745 };
 const defaultDistance = { distanceKm: 5, durationMinutes: 15 };
 
+const defaultConfirmedDropoff = {
+  routeDestination: defaultDropoffCoord,
+  dropoffCoordinate: defaultDropoffCoord,
+  precisao: 'ROOFTOP' as const,
+};
+
 const mapsStub = {
   getDistance: jest.fn(async () => defaultDistance),
   geocode: jest.fn(async () => defaultDropoffCoord),
+  confirmPartnerAddress: jest.fn(async () => defaultConfirmedDropoff),
   localizar: jest.fn(async () => null),
   reverseGeocode: jest.fn(async () => null),
 };
@@ -116,6 +123,7 @@ const pushStub = {
 function resetExternalStubs(): void {
   mapsStub.getDistance.mockReset().mockResolvedValue(defaultDistance);
   mapsStub.geocode.mockReset().mockResolvedValue(defaultDropoffCoord);
+  mapsStub.confirmPartnerAddress.mockReset().mockResolvedValue(defaultConfirmedDropoff);
   mapsStub.localizar.mockReset().mockResolvedValue(null);
   mapsStub.reverseGeocode.mockReset().mockResolvedValue(null);
 
@@ -668,7 +676,7 @@ describe('Partner API Operational Lifecycle & Financial Integration (e2e)', () =
       });
 
       expect(mapsStub.getDistance).toHaveBeenCalledTimes(1);
-      expect(mapsStub.geocode).toHaveBeenCalledTimes(1);
+      expect(mapsStub.confirmPartnerAddress).toHaveBeenCalledTimes(1);
 
       const dbBefore = await prisma.delivery.findUniqueOrThrow({
         where: { id: deliveryId },

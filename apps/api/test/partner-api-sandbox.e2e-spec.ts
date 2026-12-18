@@ -760,9 +760,13 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
     const getDistanceSpy = jest
       .spyOn(googleMapsService, 'getDistance')
       .mockResolvedValue({ distanceKm: 5, durationMinutes: 14 });
-    const geocodeSpy = jest
-      .spyOn(googleMapsService, 'geocode')
-      .mockResolvedValue({ lat: -23.565, lng: -46.652 });
+    const confirmAddressSpy = jest
+      .spyOn(googleMapsService, 'confirmPartnerAddress')
+      .mockResolvedValue({
+        routeDestination: { lat: -23.565, lng: -46.652 },
+        dropoffCoordinate: { lat: -23.565, lng: -46.652 },
+        precisao: 'ROOFTOP',
+      });
 
     try {
       // Base 10 + 2 * (5 - 3) = 14 (sem retorno)
@@ -785,7 +789,7 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
         status: 'AWAITING_DRIVER',
       });
       expect(getDistanceSpy).toHaveBeenCalledTimes(1);
-      expect(geocodeSpy).toHaveBeenCalledTimes(1);
+      expect(confirmAddressSpy).toHaveBeenCalledTimes(1);
 
       // Com retorno: 14 + returnFee (5) = 19
       const modeAWithRet = await request(server)
@@ -844,7 +848,7 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
       ).toHaveLength(0);
     } finally {
       getDistanceSpy.mockRestore();
-      geocodeSpy.mockRestore();
+      confirmAddressSpy.mockRestore();
     }
   });
 
@@ -855,9 +859,13 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
       dropoffAddress: makeAddress(35),
       requiresReturn: true,
     };
-    const geocodeSpy = jest
-      .spyOn(googleMapsService, 'geocode')
-      .mockResolvedValue({ lat: -23.565, lng: -46.652 });
+    const confirmAddressSpy = jest
+      .spyOn(googleMapsService, 'confirmPartnerAddress')
+      .mockResolvedValue({
+        routeDestination: { lat: -23.565, lng: -46.652 },
+        dropoffCoordinate: { lat: -23.565, lng: -46.652 },
+        precisao: 'ROOFTOP',
+      });
     const distanceSpy = jest.spyOn(googleMapsService, 'getDistance').mockResolvedValue({
       distanceKm: 5,
       durationMinutes: 14,
@@ -931,7 +939,7 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
       const saved = await prisma.delivery.findUniqueOrThrow({ where: { id: created.body.id } });
       expect(Number(saved.totalValue)).toBe(19);
       expect(Number(saved.driverValue) + Number(saved.platformValue)).toBe(19);
-      expect(geocodeSpy).toHaveBeenCalledTimes(1);
+      expect(confirmAddressSpy).toHaveBeenCalledTimes(1);
       expect(distanceSpy).toHaveBeenCalledTimes(1);
 
       const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(quoted.body.expiresAt));
@@ -949,7 +957,62 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
         data: { baseFee: table.baseFee, returnFee: table.returnFee },
       });
       distanceSpy.mockRestore();
-      geocodeSpy.mockRestore();
+      confirmAddressSpy.mockRestore();
+    }
+  });
+
+  it('cota e confirma rua sem número mapeado (Av. Antônio Florêncio Alvim, 900) preservando DROPOFF sem coordenadas', async () => {
+    const server = app.getHttpServer();
+    const payload = {
+      externalOrderId: `SBX-QUOTE-STREET-${uniqueSuffix}`,
+      dropoffAddress: {
+        street: 'Avenida Antônio Florêncio Alvim',
+        number: '900',
+        city: 'LAJINHA',
+        state: 'MG',
+        zip: '36980000',
+      },
+      requiresReturn: false,
+    };
+    const streetPoint = { lat: -20.1544, lng: -41.6255 };
+    const confirmAddressSpy = jest
+      .spyOn(googleMapsService, 'confirmPartnerAddress')
+      .mockResolvedValue({
+        routeDestination: streetPoint,
+        dropoffCoordinate: null,
+        precisao: 'GEOMETRIC_CENTER',
+      });
+    const distanceSpy = jest.spyOn(googleMapsService, 'getDistance').mockResolvedValue({
+      distanceKm: 4,
+      durationMinutes: 12,
+    });
+    try {
+      const quoted = await request(server)
+        .post('/partner/v1/quotes')
+        .set('Authorization', `Bearer ${quotesOnlyKey}`)
+        .send(payload)
+        .expect(200);
+      expect(quoted.body).toMatchObject({ distanceKm: 4, totalValue: 12 });
+
+      const created = await request(server)
+        .post('/partner/v1/deliveries')
+        .set('Authorization', `Bearer ${sandboxKey}`)
+        .send({ ...payload, serviceTypeId, quoteToken: quoted.body.quoteToken })
+        .expect(201);
+      expect(created.body).toMatchObject({
+        pricingStatus: 'CALCULATED',
+        distanceKm: 4,
+        totalValue: 12,
+      });
+
+      const savedDropoff = await prisma.deliveryAddress.findFirstOrThrow({
+        where: { deliveryId: created.body.id as string, type: 'DROPOFF' },
+      });
+      expect(savedDropoff.lat).toBeNull();
+      expect(savedDropoff.lng).toBeNull();
+    } finally {
+      distanceSpy.mockRestore();
+      confirmAddressSpy.mockRestore();
     }
   });
 
@@ -959,9 +1022,13 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
       externalOrderId: `SBX-QUOTE-EXP-${uniqueSuffix}`,
       dropoffAddress: makeAddress(36),
     };
-    const geocodeSpy = jest
-      .spyOn(googleMapsService, 'geocode')
-      .mockResolvedValue({ lat: -23.565, lng: -46.652 });
+    const confirmAddressSpy = jest
+      .spyOn(googleMapsService, 'confirmPartnerAddress')
+      .mockResolvedValue({
+        routeDestination: { lat: -23.565, lng: -46.652 },
+        dropoffCoordinate: { lat: -23.565, lng: -46.652 },
+        precisao: 'ROOFTOP',
+      });
     const distanceSpy = jest
       .spyOn(googleMapsService, 'getDistance')
       .mockResolvedValue({ distanceKm: 4, durationMinutes: 12 });
@@ -989,7 +1056,7 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
       ).toBe(0);
     } finally {
       distanceSpy.mockRestore();
-      geocodeSpy.mockRestore();
+      confirmAddressSpy.mockRestore();
     }
   });
 
@@ -1078,9 +1145,13 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
 
     // Concorrência real Modo A com barreira no stub GoogleMapsService
     const getDistanceSpy = jest.spyOn(googleMapsService, 'getDistance');
-    const geocodeSpy = jest
-      .spyOn(googleMapsService, 'geocode')
-      .mockResolvedValue({ lat: -23.565, lng: -46.652 });
+    const confirmAddressSpy = jest
+      .spyOn(googleMapsService, 'confirmPartnerAddress')
+      .mockResolvedValue({
+        routeDestination: { lat: -23.565, lng: -46.652 },
+        dropoffCoordinate: { lat: -23.565, lng: -46.652 },
+        precisao: 'ROOFTOP',
+      });
     try {
       const barrier3 = createDistanceBarrier(3);
       getDistanceSpy.mockImplementation(() => barrier3.waitAtMaps());
@@ -1138,7 +1209,7 @@ describeSandbox('Partner API Sandbox E2E (PostgreSQL 17 descartável, sem Redis)
       expect(resConf.find((r) => r.status === 409)?.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
     } finally {
       getDistanceSpy.mockRestore();
-      geocodeSpy.mockRestore();
+      confirmAddressSpy.mockRestore();
     }
   });
 
