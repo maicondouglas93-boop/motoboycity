@@ -17,6 +17,8 @@ export interface SelectedGoogleAddress {
 }
 
 interface Props {
+  id?: string;
+  placeholder?: string;
   value: string;
   onValueChange: (value: string) => void;
   onAddressChange: (address: SelectedGoogleAddress | null) => void;
@@ -31,7 +33,13 @@ function component(
   return match ? (short ? match.short_name : match.long_name) : '';
 }
 
-export function GoogleAddressAutocomplete({ value, onValueChange, onAddressChange }: Props) {
+export function GoogleAddressAutocomplete({
+  id,
+  placeholder = 'Comece a digitar e selecione uma sugestão',
+  value,
+  onValueChange,
+  onAddressChange,
+}: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const valueChangeRef = useRef(onValueChange);
   const addressChangeRef = useRef(onAddressChange);
@@ -167,8 +175,9 @@ export function GoogleAddressAutocomplete({ value, onValueChange, onAddressChang
     <div className="space-y-1">
       <Input
         ref={inputRef}
+        id={id}
         value={value}
-        placeholder="Comece a digitar e selecione uma sugestão"
+        placeholder={placeholder}
         autoComplete="off"
         onChange={(event) => {
           onValueChange(event.target.value);

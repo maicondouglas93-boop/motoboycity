@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
-import { LogOut, Shield, Store, UserRound, type LucideIcon } from 'lucide-react';
+import { Calculator, LogOut, Shield, Store, UserRound, type LucideIcon } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   DropdownMenu,
@@ -44,6 +44,7 @@ const NAV_ITEMS: Array<{
   area?: string;
 }> = [
   { href: '/pedidos', label: 'Pedidos', image: '/brand/navigation/pedidos-v1.png' },
+  { href: '/cotacao', label: 'Cotação', icon: Calculator },
   { href: '/loja/vendas', label: 'Loja', icon: Store, area: '/loja' },
   { href: '/clientes', label: 'Clientes', image: '/brand/navigation/clientes-v1.png' },
   { href: '/relatorios', label: 'Relatórios', image: '/brand/navigation/relatorios-v1.png' },

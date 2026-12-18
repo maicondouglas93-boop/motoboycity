@@ -1,4 +1,5 @@
 import type {
+  CompanyDeliveryQuoteResult,
   CompleteReturnPayload,
   CreateDeliveryBatchPayload,
   CreateDeliveryPayload,
@@ -14,6 +15,7 @@ import type {
   DeliveryStatus,
   MarkCollectedPayload,
   MarkDeliveredPayload,
+  QuoteDeliveryPayload,
 } from '@motoboycity/types';
 import type { DestinationPreviewPayload } from '@motoboycity/validation';
 import { parseJsonOrThrow } from './api-error';
@@ -338,6 +340,22 @@ export function createDeliveriesApi({ baseUrl }: DeliveriesApiConfig) {
         ...(payload && { body: JSON.stringify(payload) }),
       });
       return parseJsonOrThrow<DeliveryGroupResult>(response);
+    },
+
+    /**
+     * Consulta o preço de uma entrega usando o motor real do sistema, sem
+     * criar pedido nem acionar entregador.
+     */
+    async quote(
+      accessToken: string,
+      payload: QuoteDeliveryPayload,
+    ): Promise<CompanyDeliveryQuoteResult> {
+      const response = await apiFetch(`${baseUrl}/deliveries/quote`, {
+        method: 'POST',
+        headers: { ...withAuth(accessToken), 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return parseJsonOrThrow<CompanyDeliveryQuoteResult>(response);
     },
   };
 }

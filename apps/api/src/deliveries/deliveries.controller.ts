@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@ne
 import {
   createDeliverySchema,
   createDeliveryBatchSchema,
+  quoteDeliverySchema,
   completeReturnSchema,
   destinationPreviewSchema,
   markDeliveredSchema,
@@ -13,6 +14,7 @@ import {
   type ReturnToQueuePayload,
   type CompleteReturnPayload,
   type CreateDeliveryBatchPayload,
+  type QuoteDeliveryPayload,
   cancelDeliverySchema,
   listDeliveriesQuerySchema,
   deliveryOperationsQuerySchema,
@@ -30,6 +32,7 @@ import {
   type DestinationPreviewPayload,
 } from '@motoboycity/validation';
 import type {
+  CompanyDeliveryQuoteResult,
   DeliveryDestinationPreview,
   DeliveryOperationsResult,
   DeliverySearchResult,
@@ -71,6 +74,15 @@ export class DeliveriesController {
     @CurrentUser() user: User,
   ): Promise<DeliveryBatchDetail> {
     return this.deliveriesService.createBatch(user, body);
+  }
+
+  @Post('quote')
+  @UseGuards(CompanyOnlyGuard)
+  quote(
+    @Body(new ZodValidationPipe(quoteDeliverySchema)) body: QuoteDeliveryPayload,
+    @CurrentUser() user: User,
+  ): Promise<CompanyDeliveryQuoteResult> {
+    return this.deliveriesService.quoteForCompany(user, body);
   }
 
   @Get()

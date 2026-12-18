@@ -145,6 +145,7 @@ describe('DeliveriesService', () => {
     companyTeamMember: { findFirst: jest.Mock };
     companyAddress: { findFirst: jest.Mock };
     companyCustomer: { findUnique: jest.Mock; findMany: jest.Mock };
+    serviceType: { findFirst: jest.Mock };
     deliveryAddress: { findFirst: jest.Mock; updateMany: jest.Mock };
     businessHour: { findMany: jest.Mock };
     delivery: {
@@ -225,6 +226,9 @@ describe('DeliveriesService', () => {
       companyCustomer: {
         findUnique: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
+      },
+      serviceType: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'st-1', name: 'Moto' }),
       },
       /** Enderecos antigos podem nao ter coordenada; a operacao deve tolerar. */
       deliveryAddress: {
@@ -5140,6 +5144,190 @@ describe('DeliveriesService', () => {
           data: { status: 'CANCELLED', statusChangedAt: expect.any(Date) },
         });
       });
+    });
+  });
+
+  describe('quoteForCompany', () => {
+    beforeEach(() => {
+      prisma.companyTeamMember.findFirst.mockResolvedValue({
+        company: { id: 'company-1', status: 'ACTIVE', regionId: 'region-1' },
+      });
+      prisma.companyAddress.findFirst.mockResolvedValue(pickupAddress);
+      prisma.serviceType.findFirst.mockResolvedValue({ id: 'st-1', name: 'Moto' });
+      googleMapsService.getDistance.mockResolvedValue({ distanceKm: 4.5, durationMinutes: 14 });
+      pricingService.quote.mockResolvedValue({
+        chargeableDistanceKm: 1.5,
+        distanceFee: 3,
+        subtotal: 12,
+        returnValue: 5,
+        surchargeLabel: 'Chuva',
+        surchargeValue: 2,
+        totalValue: 19,
+        driverValue: 15,
+        platformValue: 4,
+      });
+    });
+
+    it('calcula cotação com endereço estruturado, retorno e taxa adicional sem expor divisão interna nem criar pedido', async () => {
+      const result = await service.quoteForCompany(companyUser, {
+        serviceTypeId: 'st-1',
+        requiresReturn: true,
+        dropoffAddress: {
+          street: 'Avenida Antônio Florêncio Alvim',
+          number: '900',
+          city: 'Lajinha',
+          state: 'MG',
+          zip: '36980000',
+        },
+      });
+
+      expect(googleMapsService.getDistance).toHaveBeenCalledWith({
+        origin: { address: 'Rua da Loja, 100, Lajinha - MG, 36930000' },
+        destination: { address: 'Avenida Antônio Florêncio Alvim, 900, Lajinha - MG, 36980000' },
+      });
+      expect(pricingService.quote).toHaveBeenCalledWith({
+        companyId: 'company-1',
+        regionId: 'region-1',
+        serviceTypeId: 'st-1',
+        distanceKm: 4.5,
+        requiresReturn: true,
+        at: expect.any(Date),
+      });
+      expect(result).toEqual({
+        serviceTypeId: 'st-1',
+        serviceTypeName: 'Moto',
+        pickupAddress: 'Rua da Loja, 100, Lajinha - MG, 36930000',
+        destinationAddress: 'Avenida Antônio Florêncio Alvim, 900, Lajinha - MG, 36980000',
+        distanceKm: 4.5,
+        durationMinutes: 14,
+        chargeableDistanceKm: 1.5,
+        distanceFee: 3,
+        subtotal: 12,
+        requiresReturn: true,
+        returnValue: 5,
+        surchargeLabel: 'Chuva',
+        surchargeValue: 2,
+        totalValue: 19,
+        quotedAt: expect.any(String),
+      });
+      expect(result).not.toHaveProperty('driverValue');
+      expect(result).not.toHaveProperty('platformValue');
+      expect(tx.delivery.create).not.toHaveBeenCalled();
+      expect(dispatchService.dispatchDelivery).not.toHaveBeenCalled();
+      expect(dispatchService.assertConfigured).not.toHaveBeenCalled();
+    });
+
+    it('aceita endereço estruturado sem número (nível de rua)', async () => {
+      await service.quoteForCompany(companyUser, {
+        serviceTypeId: 'st-1',
+        requiresReturn: false,
+        dropoffAddress: {
+          street: 'Avenida Antônio Florêncio Alvim',
+          city: 'Lajinha',
+          state: 'MG',
+        },
+      });
+
+      expect(googleMapsService.getDistance).toHaveBeenCalledWith({
+        origin: { address: 'Rua da Loja, 100, Lajinha - MG, 36930000' },
+        destination: { address: 'Avenida Antônio Florêncio Alvim, Lajinha - MG' },
+      });
+    });
+
+    it('usa coordenadas quando não há endereço estruturado', async () => {
+      const result = await service.quoteForCompany(companyUser, {
+        serviceTypeId: 'st-1',
+        requiresReturn: false,
+        dropoffAddress: {
+          formattedAddress: 'Centro, Lajinha - MG',
+          lat: -20.151,
+          lng: -41.621,
+        },
+      });
+
+      expect(googleMapsService.getDistance).toHaveBeenCalledWith({
+        origin: { address: 'Rua da Loja, 100, Lajinha - MG, 36930000' },
+        destination: { lat: -20.151, lng: -41.621 },
+      });
+      expect(result.destinationAddress).toBe('Centro, Lajinha - MG');
+    });
+
+    it('converte ReturnNotSupportedError em 422', async () => {
+      pricingService.quote.mockRejectedValueOnce(new ReturnNotSupportedError());
+
+      await expect(
+        service.quoteForCompany(companyUser, {
+          serviceTypeId: 'st-1',
+          requiresReturn: true,
+          dropoffAddress: {
+            street: 'Rua B',
+            number: '10',
+            city: 'Lajinha',
+            state: 'MG',
+          },
+        }),
+      ).rejects.toThrow(UnprocessableEntityException);
+    });
+
+    it('rejeita modalidade inativa ou inexistente com 422', async () => {
+      prisma.serviceType.findFirst.mockResolvedValueOnce(null);
+
+      await expect(
+        service.quoteForCompany(companyUser, {
+          serviceTypeId: 'st-inativa',
+          requiresReturn: false,
+          dropoffAddress: { street: 'Rua B', city: 'Lajinha', state: 'MG' },
+        }),
+      ).rejects.toThrow(UnprocessableEntityException);
+      expect(googleMapsService.getDistance).not.toHaveBeenCalled();
+    });
+
+    it('rejeita empresa sem endereço de coleta com 409', async () => {
+      prisma.companyAddress.findFirst.mockResolvedValueOnce(null);
+
+      await expect(
+        service.quoteForCompany(companyUser, {
+          serviceTypeId: 'st-1',
+          requiresReturn: false,
+          dropoffAddress: { street: 'Rua B', city: 'Lajinha', state: 'MG' },
+        }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('rejeita empresa suspensa ou pendente com 403', async () => {
+      prisma.companyTeamMember.findFirst.mockResolvedValueOnce({
+        company: { id: 'company-1', status: 'SUSPENDED', regionId: 'region-1' },
+      });
+      await expect(
+        service.quoteForCompany(companyUser, {
+          serviceTypeId: 'st-1',
+          requiresReturn: false,
+          dropoffAddress: { street: 'Rua B', city: 'Lajinha', state: 'MG' },
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      prisma.companyTeamMember.findFirst.mockResolvedValueOnce({
+        company: { id: 'company-1', status: 'PENDING', regionId: 'region-1' },
+      });
+      await expect(
+        service.quoteForCompany(companyUser, {
+          serviceTypeId: 'st-1',
+          requiresReturn: false,
+          dropoffAddress: { street: 'Rua B', city: 'Lajinha', state: 'MG' },
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('propaga falha de rota do Google Maps como 503', async () => {
+      googleMapsService.getDistance.mockRejectedValueOnce(new GoogleMapsNoRouteError());
+
+      await expect(
+        service.quoteForCompany(companyUser, {
+          serviceTypeId: 'st-1',
+          requiresReturn: false,
+          dropoffAddress: { street: 'Rua B', city: 'Lajinha', state: 'MG' },
+        }),
+      ).rejects.toThrow(ServiceUnavailableException);
     });
   });
 });

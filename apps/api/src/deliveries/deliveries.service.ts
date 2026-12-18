@@ -22,12 +22,14 @@ import type {
   DestinationPreviewPayload,
   MarkCollectedPayload,
   MarkFailedPayload,
+  QuoteDeliveryPayload,
   ReturnToQueuePayload,
   SearchDeliveriesQuery,
   AdminOrderReportQuery,
 } from '@motoboycity/validation';
 import { companyCustomerPhoneSchema } from '@motoboycity/validation';
 import type {
+  CompanyDeliveryQuoteResult,
   CustomerPaymentMethod,
   DeliveryDestinationPreview,
   DeliveryOperationsResult,
@@ -456,6 +458,116 @@ export class DeliveriesService {
     }
 
     return this.createForResolvedCompany(user, company, payload);
+  }
+
+  /**
+   * Simulação de preço para a empresa (apenas consulta): usa exatamente o
+   * mesmo cálculo de rota (`GoogleMapsService.getDistance`) e precificação
+   * (`PricingService.quote`) da criação de pedidos, sem gravar entrega, sem
+   * chamar entregador e sem bloquear por horário comercial.
+   *
+   * `driverValue` e `platformValue` são omitidos propositalmente da resposta.
+   */
+  async quoteForCompany(
+    user: User,
+    payload: QuoteDeliveryPayload,
+  ): Promise<CompanyDeliveryQuoteResult> {
+    const company = await this.findCompanyForUser(user);
+    if (!company) {
+      throw new ForbiddenException('Usuário não está vinculado a uma empresa.');
+    }
+    if (company.status === 'SUSPENDED') {
+      throw new ForbiddenException(
+        'Sua empresa está suspensa e não pode consultar cotações ou lançar pedidos.',
+      );
+    }
+    if (company.status !== 'ACTIVE') {
+      throw new ForbiddenException('Sua empresa precisa estar aprovada para consultar cotações.');
+    }
+
+    const pickupAddress = await this.findPrimaryPickupAddress(company.id);
+    const serviceType = await this.prisma.serviceType.findFirst({
+      where: { id: payload.serviceTypeId, active: true },
+      select: { id: true, name: true },
+    });
+    if (!serviceType) {
+      throw new UnprocessableEntityException(
+        'A modalidade de entrega selecionada não existe ou está inativa.',
+      );
+    }
+
+    const originText = this.formatAddress(pickupAddress);
+    const dropoff = payload.dropoffAddress;
+    let destinationAddress: string;
+    let destinationWaypoint: MapsWaypoint;
+
+    if (dropoff.street && dropoff.city && dropoff.state) {
+      const streetPart = dropoff.number ? `${dropoff.street}, ${dropoff.number}` : dropoff.street;
+      const complementPart = dropoff.complement ? ` - ${dropoff.complement}` : '';
+      const zipPart = dropoff.zip ? `, ${dropoff.zip}` : '';
+      destinationAddress = `${streetPart}${complementPart}, ${dropoff.city} - ${dropoff.state}${zipPart}`;
+      destinationWaypoint = { address: destinationAddress };
+    } else if (dropoff.lat !== undefined && dropoff.lng !== undefined) {
+      destinationAddress =
+        dropoff.formattedAddress?.trim() || `${dropoff.lat.toFixed(5)}, ${dropoff.lng.toFixed(5)}`;
+      destinationWaypoint = { lat: dropoff.lat, lng: dropoff.lng };
+    } else {
+      destinationAddress = dropoff.formattedAddress!.trim();
+      destinationWaypoint = { address: destinationAddress };
+    }
+
+    let distanceKm: number;
+    let durationMinutes: number;
+    try {
+      const distance = await this.googleMapsService.getDistance({
+        origin: { address: originText },
+        destination: destinationWaypoint,
+      });
+      distanceKm = distance.distanceKm;
+      durationMinutes = distance.durationMinutes;
+    } catch (error) {
+      this.throwRouteFailure(error);
+    }
+
+    const quotedAt = new Date();
+    const requiresReturn = payload.requiresReturn ?? false;
+    let quote: Awaited<ReturnType<PricingService['quote']>>;
+    try {
+      quote = await this.pricingService.quote({
+        companyId: company.id,
+        regionId: company.regionId,
+        serviceTypeId: serviceType.id,
+        distanceKm,
+        requiresReturn,
+        at: quotedAt,
+      });
+    } catch (error) {
+      if (error instanceof ReturnNotSupportedError) {
+        throw new UnprocessableEntityException({
+          message: error.message,
+          code: 'RETURN_NOT_SUPPORTED',
+        });
+      }
+      throw error;
+    }
+
+    return {
+      serviceTypeId: serviceType.id,
+      serviceTypeName: serviceType.name,
+      pickupAddress: originText,
+      destinationAddress,
+      distanceKm,
+      durationMinutes,
+      chargeableDistanceKm: quote.chargeableDistanceKm,
+      distanceFee: quote.distanceFee,
+      subtotal: quote.subtotal,
+      requiresReturn,
+      returnValue: quote.returnValue > 0 ? quote.returnValue : null,
+      surchargeLabel: quote.surchargeLabel,
+      surchargeValue: quote.surchargeValue > 0 ? quote.surchargeValue : null,
+      totalValue: quote.totalValue,
+      quotedAt: quotedAt.toISOString(),
+    };
   }
 
   /**

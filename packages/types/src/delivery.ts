@@ -422,3 +422,45 @@ export interface AvailableDeliveryItem {
   addresses: DeliveryAddressItem[];
   createdAt: string;
 }
+
+export interface QuoteDeliveryDestinationInput {
+  formattedAddress?: string;
+  street?: string;
+  number?: string;
+  complement?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface QuoteDeliveryPayload {
+  serviceTypeId: string;
+  requiresReturn?: boolean;
+  dropoffAddress: QuoteDeliveryDestinationInput;
+}
+
+/**
+ * Resultado da simulação de preço para a empresa (apenas consulta).
+ *
+ * Propositalmente omite `driverValue` e `platformValue`: a divisão interna
+ * entre entregador e plataforma não é exposta para a conta da empresa.
+ */
+export interface CompanyDeliveryQuoteResult {
+  serviceTypeId: string;
+  serviceTypeName: string;
+  pickupAddress: string;
+  destinationAddress: string;
+  distanceKm: number;
+  durationMinutes: number;
+  chargeableDistanceKm: number;
+  distanceFee: number;
+  subtotal: number;
+  requiresReturn: boolean;
+  returnValue: number | null;
+  surchargeLabel: string | null;
+  surchargeValue: number | null;
+  totalValue: number;
+  quotedAt: string;
+}

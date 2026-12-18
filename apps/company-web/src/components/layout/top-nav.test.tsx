@@ -59,4 +59,12 @@ describe('TopNav — navegação ilustrada', () => {
     expect(art).toHaveAttribute('width', '32');
     expect(art).toHaveAttribute('height', '32');
   });
+
+  it('exibe o link Cotação e marca como ativo em /cotacao', () => {
+    navigation.pathname = '/cotacao';
+    renderNav();
+    const link = screen.getByRole('link', { name: 'Cotação' });
+    expect(link).toHaveAttribute('href', '/cotacao');
+    expect(link).toHaveAttribute('aria-current', 'page');
+  });
 });

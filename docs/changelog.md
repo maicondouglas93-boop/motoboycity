@@ -18514,3 +18514,16 @@ Nenhuma alteração em produção, deploy, migration, commit ou push realizada n
   - `DeliveriesService`: separa `routeDestination` (rota/preço) de `dropoffCoordinate` (`null` quando apenas a rua foi confirmada, evitando bloqueio falso de raio para o motoboy e registrando aviso ao ADM). Mantém compatibilidade retroativa com `quoteToken` legado (`dropoffCoordinate` opcional).
 - **Documentação:** `docs/partner-api.md` atualizado com o comportamento do Modo A.
 - **Validações na base limpa da `main`:** unitários Jest (`google-maps`, `deliveries`, `partner-deliveries`, `partner-docs`: 6/6 suítes, 315/315), E2E isolados em PostgreSQL/Redis locais descartáveis (`partner-api-deliveries` e `partner-api-sandbox`: 13/13), `pnpm typecheck` (8/8), `pnpm lint` (8/8, 0 erros) e `nest build` aprovados.
+
+
+## 2026-12-18 — Cotação de entrega (apenas consulta) no painel da empresa (`company-web`)
+
+- **Decisão:** disponibilizar no painel `company-web` (`/cotacao`) uma tela de simulação de preço que consulta o motor real de rota (`GoogleMapsService.getDistance`) e precificação (`PricingService.quote`) da empresa autenticada, sem criar entrega, sem despachar entregador e sem bloquear por horário comercial.
+- **Contratos e segurança:**
+  - Novos contratos `quoteDeliveryDestinationSchema`, `quoteDeliverySchema` (`packages/validation`), `QuoteDeliveryDestinationInput`, `QuoteDeliveryPayload` e `CompanyDeliveryQuoteResult` (`packages/types`), além de `deliveriesApi.quote()` (`packages/api-client`).
+  - Novo endpoint `POST /deliveries/quote` (`DeliveriesController.quote` / `DeliveriesService.quoteForCompany`), protegido por `JwtAuthGuard` + `CompanyOnlyGuard`, omitindo propositalmente `driverValue` e `platformValue` da resposta.
+- **Interface (`apps/company-web`):**
+  - Props opcionais `id` e `placeholder` em `GoogleAddressAutocomplete`.
+  - Novo componente `DeliveryQuoteCalculator`, rota autenticada `/cotacao` e atalho **Cotação** no `TopNav`. Limpa o resultado anterior sempre que endereço, número, modalidade ou retorno mudam.
+- **Status:** publicada na `main`.
+- **Validações na base limpa da `main`:** `pnpm typecheck` (8/8), `pnpm lint` (8/8, 0 erros), `git diff --check`, API Jest (`deliveries.service.spec`, `admin-deliveries.service.spec`, `partner-deliveries.service.spec`: 3/3 suítes, 274/274), `nest build`, `company-web` Vitest (`73/74` arquivos na 1ª rodada e `delivery-quote-calculator.test.tsx` `3/3` após ajustar seletor de checkbox) e `next build` (45/45 rotas, incluindo `/cotacao`) aprovados.

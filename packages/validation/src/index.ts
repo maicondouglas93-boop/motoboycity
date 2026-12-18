@@ -68,6 +68,7 @@ export * from './finance/invoice.schema';
 export * from './finance/withdrawal.schema';
 export * from './deliveries/cancel-delivery.schema';
 export * from './deliveries/create-delivery.schema';
+export * from './deliveries/quote-delivery.schema';
 export * from './deliveries/list-deliveries-query.schema';
 export * from './deliveries/delivery-operations-query.schema';
 export * from './deliveries/delivery-summary-query.schema';
