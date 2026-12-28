@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import { createPricingTableSchema } from '@motoboycity/validation';
+import { createPricingTableSchema, updatePricingTableSchema } from '@motoboycity/validation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AdminAuditService } from '../audit/admin-audit.service';
 import { AdminPricingTablesService } from './admin-pricing-tables.service';
@@ -60,6 +60,48 @@ describe('createPricingTableSchema', () => {
   });
 });
 
+describe('updatePricingTableSchema', () => {
+  it('aceita atualização parcial, valores zerados e limpeza de mínimo/retorno com null', () => {
+    expect(updatePricingTableSchema.safeParse({ baseFee: 7.5 }).success).toBe(true);
+    expect(
+      updatePricingTableSchema.safeParse({
+        baseFee: 0,
+        includedDistanceKm: 0,
+        perKmFee: 0,
+        minimumFee: null,
+        returnFee: null,
+        driverCommissionPercentage: 0,
+      }).success,
+    ).toBe(true);
+    expect(
+      updatePricingTableSchema.safeParse({
+        driverCommissionPercentage: 72.55,
+      }).success,
+    ).toBe(true);
+  });
+
+  it('recusa payload vazio', () => {
+    expect(updatePricingTableSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('recusa valores negativos e percentuais inválidos', () => {
+    expect(updatePricingTableSchema.safeParse({ baseFee: -1 }).success).toBe(false);
+    expect(updatePricingTableSchema.safeParse({ includedDistanceKm: -0.5 }).success).toBe(false);
+    expect(updatePricingTableSchema.safeParse({ perKmFee: -0.1 }).success).toBe(false);
+    expect(updatePricingTableSchema.safeParse({ minimumFee: -1 }).success).toBe(false);
+    expect(updatePricingTableSchema.safeParse({ returnFee: -1 }).success).toBe(false);
+    expect(updatePricingTableSchema.safeParse({ driverCommissionPercentage: -1 }).success).toBe(
+      false,
+    );
+    expect(updatePricingTableSchema.safeParse({ driverCommissionPercentage: 100.01 }).success).toBe(
+      false,
+    );
+    expect(updatePricingTableSchema.safeParse({ driverCommissionPercentage: 72.555 }).success).toBe(
+      false,
+    );
+  });
+});
+
 describe('AdminPricingTablesService', () => {
   let service: AdminPricingTablesService;
   let tx: {
@@ -69,6 +111,7 @@ describe('AdminPricingTablesService', () => {
       findFirst: jest.Mock;
       findUnique: jest.Mock;
       update: jest.Mock;
+      delete: jest.Mock;
     };
   };
   let audit: { record: jest.Mock };
@@ -88,6 +131,7 @@ describe('AdminPricingTablesService', () => {
         findFirst: jest.fn().mockResolvedValue(null),
         findUnique: jest.fn(),
         update: jest.fn(),
+        delete: jest.fn(),
       },
     };
     prisma = {
@@ -571,6 +615,236 @@ describe('AdminPricingTablesService', () => {
       await expect(service.reactivate('sumiu', actorUserId)).rejects.toBeInstanceOf(
         NotFoundException,
       );
+    });
+  });
+
+  describe('update', () => {
+    const existingGeneral = {
+      id: 'pt-1',
+      regionId: 'region-1',
+      serviceTypeId: 'st-1',
+      companyId: null,
+      baseFee: { toString: () => '5.00' },
+      includedDistanceKm: { toString: () => '2.00' },
+      perKmFee: { toString: () => '1.50' },
+      minimumFee: { toString: () => '8.00' },
+      returnFee: { toString: () => '3.00' },
+      driverCommissionPercentage: null,
+      active: true,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    };
+
+    const existingCompany = {
+      ...existingGeneral,
+      id: 'pt-company',
+      companyId: 'company-1',
+      driverCommissionPercentage: { toString: () => '80.00' },
+    };
+
+    it('atualiza tabela geral in-place sem criar nova linha e permite limpar mínimo/retorno', async () => {
+      tx.pricingTable.findUnique.mockResolvedValue(existingGeneral);
+      tx.pricingTable.update.mockResolvedValue({
+        ...existingGeneral,
+        baseFee: { toString: () => '7.50' },
+        includedDistanceKm: { toString: () => '0.00' },
+        perKmFee: { toString: () => '2.00' },
+        minimumFee: null,
+        returnFee: null,
+        serviceType: { name: 'Moto' },
+        company: null,
+      });
+
+      const result = await service.update(
+        'pt-1',
+        {
+          baseFee: 7.5,
+          includedDistanceKm: 0,
+          perKmFee: 2,
+          minimumFee: null,
+          returnFee: null,
+        },
+        actorUserId,
+      );
+
+      expect(tx.pricingTable.create).not.toHaveBeenCalled();
+      expect(tx.pricingTable.updateMany).not.toHaveBeenCalled();
+      expect(tx.pricingTable.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'pt-1' },
+          data: {
+            baseFee: 7.5,
+            includedDistanceKm: 0,
+            perKmFee: 2,
+            minimumFee: null,
+            returnFee: null,
+          },
+        }),
+      );
+      expect(result).toEqual(
+        expect.objectContaining({
+          id: 'pt-1',
+          active: true,
+          baseFee: 7.5,
+          includedDistanceKm: 0,
+          perKmFee: 2,
+          minimumFee: null,
+          returnFee: null,
+        }),
+      );
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorUserId,
+          action: 'PRICING_TABLE_UPDATED',
+          entityType: 'PRICING_TABLE',
+          entityId: 'pt-1',
+          metadata: {
+            before: {
+              baseFee: 5,
+              includedDistanceKm: 2,
+              perKmFee: 1.5,
+              minimumFee: 8,
+              returnFee: 3,
+              driverCommissionPercentage: null,
+            },
+            after: {
+              baseFee: 7.5,
+              includedDistanceKm: 0,
+              perKmFee: 2,
+              minimumFee: null,
+              returnFee: null,
+              driverCommissionPercentage: null,
+            },
+          },
+        }),
+        tx,
+      );
+    });
+
+    it('atualiza tabela de empresa incluindo divisão personalizada sem drift decimal', async () => {
+      tx.pricingTable.findUnique.mockResolvedValue(existingCompany);
+      tx.pricingTable.update.mockResolvedValue({
+        ...existingCompany,
+        baseFee: { toString: () => '6.00' },
+        driverCommissionPercentage: { toString: () => '72.55' },
+        serviceType: { name: 'Moto' },
+        company: { tradeName: 'Loja Especial' },
+      });
+
+      const result = await service.update(
+        'pt-company',
+        { baseFee: 6, driverCommissionPercentage: 72.55 },
+        actorUserId,
+      );
+
+      expect(result.id).toBe('pt-company');
+      expect(result.driverCommissionPercentage).toBe(72.55);
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'PRICING_TABLE_UPDATED',
+          summary: expect.stringContaining('72.55% entregador e 27.45% plataforma'),
+          metadata: {
+            before: expect.objectContaining({ baseFee: 5, driverCommissionPercentage: 80 }),
+            after: expect.objectContaining({ baseFee: 6, driverCommissionPercentage: 72.55 }),
+          },
+        }),
+        tx,
+      );
+    });
+
+    it('recusa divisão personalizada ao atualizar tabela geral', async () => {
+      tx.pricingTable.findUnique.mockResolvedValue(existingGeneral);
+
+      await expect(
+        service.update('pt-1', { driverCommissionPercentage: 70 }, actorUserId),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(tx.pricingTable.update).not.toHaveBeenCalled();
+    });
+
+    it('recusa payload vazio diretamente no service', async () => {
+      await expect(service.update('pt-1', {}, actorUserId)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('retorna 404 ao atualizar tabela inexistente', async () => {
+      tx.pricingTable.findUnique.mockResolvedValue(null);
+
+      await expect(service.update('sumiu', { baseFee: 10 }, actorUserId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+  });
+
+  describe('remove', () => {
+    const row = {
+      id: 'pt-1',
+      regionId: 'region-1',
+      serviceTypeId: 'st-1',
+      companyId: null,
+      baseFee: { toString: () => '5.00' },
+      includedDistanceKm: { toString: () => '2.00' },
+      perKmFee: { toString: () => '1.50' },
+      minimumFee: { toString: () => '8.00' },
+      returnFee: null,
+      driverCommissionPercentage: null,
+      active: true,
+      serviceType: { name: 'Moto' },
+      company: null,
+    };
+
+    it('exclui tabela ativa e registra auditoria', async () => {
+      tx.pricingTable.findUnique.mockResolvedValue(row);
+      tx.pricingTable.delete.mockResolvedValue(row);
+
+      await service.remove('pt-1', actorUserId);
+
+      expect(tx.pricingTable.delete).toHaveBeenCalledWith({ where: { id: 'pt-1' } });
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorUserId,
+          action: 'PRICING_TABLE_DELETED',
+          entityType: 'PRICING_TABLE',
+          entityId: 'pt-1',
+          metadata: {
+            active: true,
+            baseFee: 5,
+            includedDistanceKm: 2,
+            perKmFee: 1.5,
+            minimumFee: 8,
+            returnFee: null,
+            driverCommissionPercentage: null,
+          },
+        }),
+        tx,
+      );
+    });
+
+    it('exclui tabela inativa e registra auditoria', async () => {
+      const inactiveRow = { ...row, id: 'pt-2', active: false };
+      tx.pricingTable.findUnique.mockResolvedValue(inactiveRow);
+      tx.pricingTable.delete.mockResolvedValue(inactiveRow);
+
+      await service.remove('pt-2', actorUserId);
+
+      expect(tx.pricingTable.delete).toHaveBeenCalledWith({ where: { id: 'pt-2' } });
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorUserId,
+          action: 'PRICING_TABLE_DELETED',
+          entityType: 'PRICING_TABLE',
+          entityId: 'pt-2',
+          metadata: expect.objectContaining({ active: false }),
+        }),
+        tx,
+      );
+    });
+
+    it('retorna 404 ao excluir tabela inexistente', async () => {
+      tx.pricingTable.findUnique.mockResolvedValue(null);
+
+      await expect(service.remove('sumiu', actorUserId)).rejects.toBeInstanceOf(NotFoundException);
+      expect(tx.pricingTable.delete).not.toHaveBeenCalled();
     });
   });
 });

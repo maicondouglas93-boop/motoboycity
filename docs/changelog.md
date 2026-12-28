@@ -18527,3 +18527,15 @@ Nenhuma alteração em produção, deploy, migration, commit ou push realizada n
   - Novo componente `DeliveryQuoteCalculator`, rota autenticada `/cotacao` e atalho **Cotação** no `TopNav`. Limpa o resultado anterior sempre que endereço, número, modalidade ou retorno mudam.
 - **Status:** publicada na `main`.
 - **Validações na base limpa da `main`:** `pnpm typecheck` (8/8), `pnpm lint` (8/8, 0 erros), `git diff --check`, API Jest (`deliveries.service.spec`, `admin-deliveries.service.spec`, `partner-deliveries.service.spec`: 3/3 suítes, 274/274), `nest build`, `company-web` Vitest (`73/74` arquivos na 1ª rodada e `delivery-quote-calculator.test.tsx` `3/3` após ajustar seletor de checkbox) e `next build` (45/45 rotas, incluindo `/cotacao`) aprovados.
+
+
+## 2026-12-28 — CRUD completo da tabela de preços no painel ADM (`admin-web` + API)
+
+- **Decisão:** permitir editar valores de uma tabela de preços existente in-place (sem precisar desativar e criar outra) e excluir registros no painel administrativo (`/configuracoes/tabela-de-precos`), sem alteração de schema ou migration.
+- **Contratos e API:**
+  - Novo schema `updatePricingTableSchema` / `UpdatePricingTablePayload` (`packages/validation/src/admin/update-pricing-table.schema.ts`, reexportado em `packages/validation/src/index.ts`) aceitando atualização parcial de `baseFee`, `includedDistanceKm`, `perKmFee`, `minimumFee` (anulável), `returnFee` (anulável) e `driverCommissionPercentage` (apenas tabelas de empresa).
+  - Novos métodos `adminPricingTablesApi.update()` (`PATCH /admin/pricing-tables/:id`) e `adminPricingTablesApi.remove()` (`DELETE /admin/pricing-tables/:id`, `204`) em `packages/api-client`, `AdminPricingTablesController` e `AdminPricingTablesService`, com transação e auditoria (`PRICING_TABLE_UPDATED` / `PRICING_TABLE_DELETED`).
+- **Painel ADM (`apps/admin-web`):**
+  - Novo diálogo `EditPricingTableDialog`, utilitário `pricing-table-form.ts`, botões de editar/excluir em `/configuracoes/tabela-de-precos` e testes em `apps/admin-web/test/pricing-table-crud.test.mjs`.
+- **Status:** publicada na `main`.
+- **Validações na base limpa da `main` (`1718ffd`):** `pnpm --filter @motoboycity/validation run build`, `pnpm typecheck` (8/8), `pnpm lint` (8/8, 0 erros), `git diff --check`, API Jest (`admin-pricing-tables`: 36/36), `nest build`, `admin-web` test (`82/82`) e `next build` (39/39 rotas) aprovados. *(E2E com PostgreSQL descartável não reexecutado nesta publicação.)*

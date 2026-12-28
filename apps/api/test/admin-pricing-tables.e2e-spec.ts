@@ -244,4 +244,102 @@ describe('AdminPricingTablesController (e2e)', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .expect(404);
   });
+
+  it('atualiza tabela geral ativa in-place sem criar nova linha e limpa campos opcionais', async () => {
+    const activeBefore = await prisma.pricingTable.findFirstOrThrow({
+      where: { serviceTypeId, companyId: null, active: true },
+    });
+    const countBefore = await prisma.pricingTable.count({ where: { serviceTypeId } });
+
+    const response = await request(app.getHttpServer())
+      .patch(`/admin/pricing-tables/${activeBefore.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        baseFee: 9.5,
+        includedDistanceKm: 4,
+        perKmFee: 2.25,
+        minimumFee: null,
+        returnFee: null,
+      })
+      .expect(200);
+
+    expect(response.body).toEqual(
+      expect.objectContaining({
+        id: activeBefore.id,
+        active: true,
+        baseFee: 9.5,
+        includedDistanceKm: 4,
+        perKmFee: 2.25,
+        minimumFee: null,
+        returnFee: null,
+        driverCommissionPercentage: null,
+      }),
+    );
+    expect(await prisma.pricingTable.count({ where: { serviceTypeId } })).toBe(countBefore);
+  });
+
+  it('valida payload e escopo ao atualizar tabela de preços', async () => {
+    const activeGeneral = await prisma.pricingTable.findFirstOrThrow({
+      where: { serviceTypeId, companyId: null, active: true },
+    });
+    const activeCompany = await prisma.pricingTable.findFirstOrThrow({
+      where: { serviceTypeId, companyId, active: true },
+    });
+
+    await request(app.getHttpServer())
+      .patch(`/admin/pricing-tables/${activeGeneral.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({})
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .patch(`/admin/pricing-tables/${activeGeneral.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ driverCommissionPercentage: 70 })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .patch('/admin/pricing-tables/00000000-0000-0000-0000-000000000000')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ baseFee: 10 })
+      .expect(404);
+
+    const updatedCompany = await request(app.getHttpServer())
+      .patch(`/admin/pricing-tables/${activeCompany.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ baseFee: 6.5, driverCommissionPercentage: 75.25 })
+      .expect(200);
+
+    expect(updatedCompany.body).toEqual(
+      expect.objectContaining({
+        id: activeCompany.id,
+        baseFee: 6.5,
+        driverCommissionPercentage: 75.25,
+        active: true,
+      }),
+    );
+  });
+
+  it('exclui tabela inativa e tabela ativa e retorna 404 para inexistente', async () => {
+    const activeGeneral = await prisma.pricingTable.findFirstOrThrow({
+      where: { serviceTypeId, companyId: null, active: true },
+    });
+
+    await request(app.getHttpServer())
+      .delete(`/admin/pricing-tables/${firstPricingTableId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(204);
+    expect(await prisma.pricingTable.findUnique({ where: { id: firstPricingTableId } })).toBeNull();
+
+    await request(app.getHttpServer())
+      .delete(`/admin/pricing-tables/${activeGeneral.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(204);
+    expect(await prisma.pricingTable.findUnique({ where: { id: activeGeneral.id } })).toBeNull();
+
+    await request(app.getHttpServer())
+      .delete('/admin/pricing-tables/00000000-0000-0000-0000-000000000000')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(404);
+  });
 });

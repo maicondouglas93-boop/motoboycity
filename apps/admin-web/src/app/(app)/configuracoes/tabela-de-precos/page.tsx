@@ -4,10 +4,12 @@ import { useState, type SubmitEvent } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@motoboycity/api-client';
-import { Building2, Check, Globe2 } from 'lucide-react';
+import type { UpdatePricingTablePayload } from '@motoboycity/validation';
+import { Building2, Check, Globe2, Pencil, Tag, Trash2 } from 'lucide-react';
 import { ConfirmActionDialog } from '@/components/admin/confirm-action-dialog';
+import { EditPricingTableDialog } from '@/components/settings/edit-pricing-table-dialog';
 import { CabecalhoDeConfiguracao } from '@/components/settings/estado-da-configuracao';
-import { Tag } from 'lucide-react';
+import { parseNonNegativeNumber } from '@/components/settings/pricing-table-form';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -133,6 +135,15 @@ export default function PricingTablesPage() {
     },
   });
 
+  const updateMutation = useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: UpdatePricingTablePayload }) =>
+      adminPricingTablesApi.update(token as string, id, payload),
+    onSuccess: () => {
+      setActionError(null);
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'pricing-tables'] });
+    },
+  });
+
   /**
    * Reativar recusa com 409 se ja houver outra ativa no mesmo escopo — e a
    * mensagem do servidor diz qual. Mostrar essa mensagem crua e melhor do que
@@ -141,11 +152,14 @@ export default function PricingTablesPage() {
   const reactivateMutation = useMutation({
     mutationFn: (id: string) => adminPricingTablesApi.reactivate(token as string, id),
     onSuccess: () => {
-      setFormError(null);
+      setActionError(null);
       void queryClient.invalidateQueries({ queryKey: ['admin', 'pricing-tables'] });
     },
-    onError: (error) =>
-      setFormError(error instanceof ApiError ? error.message : 'Não foi possível ativar a tabela.'),
+    onError: (error) => {
+      setActionError(
+        error instanceof ApiError ? error.message : 'Não foi possível ativar a tabela.',
+      );
+    },
   });
 
   const deactivateMutation = useMutation({
@@ -156,6 +170,19 @@ export default function PricingTablesPage() {
     },
     onError: (error) => {
       setActionError(error instanceof ApiError ? error.message : 'Não foi possível desativar.');
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => adminPricingTablesApi.remove(token as string, id),
+    onSuccess: () => {
+      setActionError(null);
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'pricing-tables'] });
+    },
+    onError: (error) => {
+      setActionError(
+        error instanceof ApiError ? error.message : 'Não foi possível excluir a tabela.',
+      );
     },
   });
 
@@ -195,6 +222,11 @@ export default function PricingTablesPage() {
     parsedCustomCommission <= 100
       ? 100 - parsedCustomCommission
       : null;
+  const isRowActionPending =
+    updateMutation.isPending ||
+    deactivateMutation.isPending ||
+    reactivateMutation.isPending ||
+    deleteMutation.isPending;
 
   function handlePricingScopeChange(scope: string) {
     if (scope !== pricingScope) {
@@ -226,10 +258,29 @@ export default function PricingTablesPage() {
       setFormError('Selecione um tipo de serviço.');
       return;
     }
-    const base = Number(baseFee.replace(',', '.'));
-    const perKm = Number(perKmFee.replace(',', '.'));
-    if (Number.isNaN(base) || Number.isNaN(perKm)) {
-      setFormError('Valor base e valor por km são obrigatórios.');
+    const base = parseNonNegativeNumber(baseFee);
+    if (base.status !== 'valid') {
+      setFormError('Informe um valor base válido (0 ou maior).');
+      return;
+    }
+    const includedDistance = parseNonNegativeNumber(includedDistanceKm);
+    if (includedDistance.status === 'invalid') {
+      setFormError('Informe uma distância incluída válida (0 ou maior).');
+      return;
+    }
+    const perKm = parseNonNegativeNumber(perKmFee);
+    if (perKm.status !== 'valid') {
+      setFormError('Informe um valor por km válido (0 ou maior).');
+      return;
+    }
+    const minimum = parseNonNegativeNumber(minimumFee);
+    if (minimum.status === 'invalid') {
+      setFormError('Informe um valor mínimo válido (0 ou maior) ou deixe em branco.');
+      return;
+    }
+    const ret = parseNonNegativeNumber(returnFee);
+    if (ret.status === 'invalid') {
+      setFormError('Informe um valor de retorno válido (0 ou maior) ou deixe em branco.');
       return;
     }
     if (
@@ -246,13 +297,13 @@ export default function PricingTablesPage() {
     createMutation.mutate({
       serviceTypeId,
       ...(selectedCompanyId && { companyId: selectedCompanyId }),
-      baseFee: base,
-      ...(includedDistanceKm.trim() && {
-        includedDistanceKm: Number(includedDistanceKm.replace(',', '.')),
+      baseFee: base.value,
+      ...(includedDistance.status === 'valid' && {
+        includedDistanceKm: includedDistance.value,
       }),
-      perKmFee: perKm,
-      ...(minimumFee.trim() && { minimumFee: Number(minimumFee.replace(',', '.')) }),
-      ...(returnFee.trim() && { returnFee: Number(returnFee.replace(',', '.')) }),
+      perKmFee: perKm.value,
+      ...(minimum.status === 'valid' && { minimumFee: minimum.value }),
+      ...(ret.status === 'valid' && { returnFee: ret.value }),
       ...(selectedCompanyId &&
         parsedCustomCommission !== null && {
           driverCommissionPercentage: parsedCustomCommission,
@@ -633,8 +684,9 @@ export default function PricingTablesPage() {
 
                 <div className="flex flex-col gap-3 border-t border-border/70 pt-4 sm:flex-row sm:items-center sm:justify-between">
                   <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">
-                    Uma nova tabela para a mesma modalidade substitui a anterior. Valores já usados
-                    em pedidos permanecem congelados.
+                    Para ajustar valores de uma tabela existente sem criar outra, use o botão Editar
+                    na lista abaixo. Criar uma nova tabela para a mesma modalidade substitui a
+                    anterior; valores já usados em pedidos permanecem congelados.
                   </p>
                   <Button type="submit" className="min-w-52" disabled={createMutation.isPending}>
                     {createMutation.isPending
@@ -654,6 +706,11 @@ export default function PricingTablesPage() {
 
       {canConfigurePrices && pricingTablesQuery.isLoading && (
         <p className="text-sm text-muted-foreground">Carregando tabelas de preço...</p>
+      )}
+      {canConfigurePrices && pricingTablesQuery.isError && (
+        <p className="text-sm text-destructive">
+          Não foi possível carregar as tabelas de preço. Recarregue a página.
+        </p>
       )}
       {canConfigurePrices && pricingTablesQuery.isSuccess && scopedPricingTables.length === 0 && (
         <Card className="border-dashed">
@@ -719,34 +776,71 @@ export default function PricingTablesPage() {
                     existia. Quem desativasse sem criar uma substituta deixava a
                     regiao SEM tabela — e pedido sem tabela nao e cotado.
                   */}
-                  {pricingTable.active ? (
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <EditPricingTableDialog
+                      pricingTable={pricingTable}
+                      globalCommissionPercentage={settings?.driverCommissionPercentage ?? null}
+                      onSave={(payload) =>
+                        updateMutation.mutateAsync({ id: pricingTable.id, payload })
+                      }
+                    >
+                      <Button variant="outline" size="sm" disabled={isRowActionPending}>
+                        <Pencil className="size-3.5" /> Editar
+                      </Button>
+                    </EditPricingTableDialog>
+
+                    {pricingTable.active ? (
+                      <ConfirmActionDialog
+                        title={`Desativar tabela de ${pricingTable.serviceTypeName}?`}
+                        description={`Aplicação: ${pricingTable.companyName ?? 'todas as empresas'}.`}
+                        consequence="Se não houver outra tabela ativa no mesmo escopo, novas solicitações dessa modalidade ficarão sem cotação."
+                        confirmLabel="Desativar tabela"
+                        pendingLabel="Desativando..."
+                        variant="destructive"
+                        onConfirm={() => deactivateMutation.mutateAsync(pricingTable.id)}
+                      >
+                        <Button variant="outline" size="sm" disabled={isRowActionPending}>
+                          Desativar
+                        </Button>
+                      </ConfirmActionDialog>
+                    ) : (
+                      <ConfirmActionDialog
+                        title={`Ativar tabela de ${pricingTable.serviceTypeName}?`}
+                        description={`Aplicação: ${pricingTable.companyName ?? 'todas as empresas'}.`}
+                        consequence="Esta tabela passará a definir os valores das novas cotações. A ativação será recusada se já existir outra tabela ativa no mesmo escopo."
+                        confirmLabel="Ativar tabela"
+                        pendingLabel="Ativando..."
+                        onConfirm={() => reactivateMutation.mutateAsync(pricingTable.id)}
+                      >
+                        <Button size="sm" disabled={isRowActionPending}>
+                          Ativar
+                        </Button>
+                      </ConfirmActionDialog>
+                    )}
+
                     <ConfirmActionDialog
-                      title={`Desativar tabela de ${pricingTable.serviceTypeName}?`}
-                      description={`Aplicação: ${pricingTable.companyName ?? 'todas as empresas'}.`}
-                      consequence="Se não houver outra tabela ativa no mesmo escopo, novas solicitações dessa modalidade ficarão sem cotação."
-                      confirmLabel="Desativar tabela"
-                      pendingLabel="Desativando..."
+                      title={`Excluir tabela de ${pricingTable.serviceTypeName}?`}
+                      description={`Aplicação: ${pricingTable.companyName ?? 'Tabela geral'}.`}
+                      consequence={
+                        pricingTable.active
+                          ? 'Esta tabela está ativa. Se excluí-la e não houver outra tabela ativa no mesmo escopo, novas solicitações dessa modalidade ficarão sem cotação. Pedidos já criados permanecem com os valores congelados.'
+                          : 'A tabela será removida definitivamente. O histórico administrativo preservará quem fez a exclusão. Pedidos já criados não são afetados.'
+                      }
+                      confirmLabel="Excluir tabela"
+                      pendingLabel="Excluindo..."
                       variant="destructive"
-                      onConfirm={() => deactivateMutation.mutateAsync(pricingTable.id)}
+                      onConfirm={() => deleteMutation.mutateAsync(pricingTable.id)}
                     >
-                      <Button variant="outline" size="sm" disabled={deactivateMutation.isPending}>
-                        Desativar
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive hover:text-destructive"
+                        disabled={isRowActionPending}
+                      >
+                        <Trash2 className="size-3.5" /> Excluir
                       </Button>
                     </ConfirmActionDialog>
-                  ) : (
-                    <ConfirmActionDialog
-                      title={`Ativar tabela de ${pricingTable.serviceTypeName}?`}
-                      description={`Aplicação: ${pricingTable.companyName ?? 'todas as empresas'}.`}
-                      consequence="Esta tabela passará a definir os valores das novas cotações. A ativação será recusada se já existir outra tabela ativa no mesmo escopo."
-                      confirmLabel="Ativar tabela"
-                      pendingLabel="Ativando..."
-                      onConfirm={() => reactivateMutation.mutateAsync(pricingTable.id)}
-                    >
-                      <Button size="sm" disabled={reactivateMutation.isPending}>
-                        Ativar
-                      </Button>
-                    </ConfirmActionDialog>
-                  )}
+                  </div>
                 </TableCell>
               </TableRow>
             ))}

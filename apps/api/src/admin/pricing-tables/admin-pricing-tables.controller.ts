@@ -1,9 +1,22 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import {
   createPricingTableSchema,
   listPricingTablesQuerySchema,
+  updatePricingTableSchema,
   type CreatePricingTablePayload,
   type ListPricingTablesQuery,
+  type UpdatePricingTablePayload,
 } from '@motoboycity/validation';
 import type { PricingTableItem } from '@motoboycity/types';
 import type { User } from '@prisma/client';
@@ -33,6 +46,15 @@ export class AdminPricingTablesController {
     return this.adminPricingTablesService.create(body, admin.id);
   }
 
+  @Patch(':id')
+  update(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(updatePricingTableSchema)) body: UpdatePricingTablePayload,
+    @CurrentUser() admin: User,
+  ): Promise<PricingTableItem> {
+    return this.adminPricingTablesService.update(id, body, admin.id);
+  }
+
   @Patch(':id/deactivate')
   deactivate(@Param('id') id: string, @CurrentUser() admin: User): Promise<PricingTableItem> {
     return this.adminPricingTablesService.deactivate(id, admin.id);
@@ -42,5 +64,11 @@ export class AdminPricingTablesController {
   @Patch(':id/reactivate')
   reactivate(@Param('id') id: string, @CurrentUser() admin: User): Promise<PricingTableItem> {
     return this.adminPricingTablesService.reactivate(id, admin.id);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  remove(@Param('id') id: string, @CurrentUser() admin: User): Promise<void> {
+    return this.adminPricingTablesService.remove(id, admin.id);
   }
 }

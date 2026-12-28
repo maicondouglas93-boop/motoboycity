@@ -1,4 +1,5 @@
 import type { PricingTableItem } from '@motoboycity/types';
+import type { UpdatePricingTablePayload } from '@motoboycity/validation';
 import { parseJsonOrThrow } from './api-error';
 import { apiFetch } from './http';
 
@@ -64,6 +65,29 @@ export function createAdminPricingTablesApi({ baseUrl }: AdminPricingTablesApiCo
         headers: withAuth(accessToken),
       });
       return parseJsonOrThrow<PricingTableItem>(response);
+    },
+
+    async update(
+      accessToken: string,
+      id: string,
+      payload: UpdatePricingTablePayload,
+    ): Promise<PricingTableItem> {
+      const response = await apiFetch(`${baseUrl}/admin/pricing-tables/${id}`, {
+        method: 'PATCH',
+        headers: { ...withAuth(accessToken), 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return parseJsonOrThrow<PricingTableItem>(response);
+    },
+
+    async remove(accessToken: string, id: string): Promise<void> {
+      const response = await apiFetch(`${baseUrl}/admin/pricing-tables/${id}`, {
+        method: 'DELETE',
+        headers: withAuth(accessToken),
+      });
+      if (!response.ok) {
+        await parseJsonOrThrow<unknown>(response);
+      }
     },
   };
 }

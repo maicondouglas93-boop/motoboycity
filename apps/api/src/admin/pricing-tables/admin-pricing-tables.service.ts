@@ -6,7 +6,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { PricingTableItem } from '@motoboycity/types';
-import type { CreatePricingTablePayload } from '@motoboycity/validation';
+import type {
+  CreatePricingTablePayload,
+  UpdatePricingTablePayload,
+} from '@motoboycity/validation';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AdminAuditService } from '../audit/admin-audit.service';
@@ -88,6 +91,138 @@ export class AdminPricingTablesService {
     const created = await this.createActiveVersion(regionId, payload, actorUserId);
 
     return this.toItem(created);
+  }
+
+  /**
+   * Atualiza os valores da tabela existente in-place, sem criar nova linha nem
+   * alterar o escopo (`regionId`, `serviceTypeId`, `companyId`) ou `active`.
+   */
+  async update(
+    id: string,
+    payload: UpdatePricingTablePayload,
+    actorUserId: string,
+  ): Promise<PricingTableItem> {
+    if (
+      payload.baseFee === undefined &&
+      payload.includedDistanceKm === undefined &&
+      payload.perKmFee === undefined &&
+      payload.minimumFee === undefined &&
+      payload.returnFee === undefined &&
+      payload.driverCommissionPercentage === undefined
+    ) {
+      throw new BadRequestException('Informe ao menos um campo para atualizar a tabela de preços.');
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.pricingTable.findUnique({ where: { id } });
+      if (!existing) {
+        throw new NotFoundException('Tabela de preços não encontrada.');
+      }
+      if (!existing.companyId && payload.driverCommissionPercentage !== undefined) {
+        throw new BadRequestException(
+          'A divisão personalizada só pode ser usada em uma tabela de empresa.',
+        );
+      }
+
+      const data: Prisma.PricingTableUpdateInput = {
+        ...(payload.baseFee !== undefined && { baseFee: payload.baseFee }),
+        ...(payload.includedDistanceKm !== undefined && {
+          includedDistanceKm: payload.includedDistanceKm,
+        }),
+        ...(payload.perKmFee !== undefined && { perKmFee: payload.perKmFee }),
+        ...(payload.minimumFee !== undefined && { minimumFee: payload.minimumFee }),
+        ...(payload.returnFee !== undefined && { returnFee: payload.returnFee }),
+        ...(payload.driverCommissionPercentage !== undefined && {
+          driverCommissionPercentage: payload.driverCommissionPercentage,
+        }),
+      };
+
+      const saved = await tx.pricingTable.update({
+        where: { id },
+        data,
+        include: { serviceType: true, company: { select: { tradeName: true } } },
+      });
+
+      const before = {
+        baseFee: Number(existing.baseFee),
+        includedDistanceKm: Number(existing.includedDistanceKm),
+        perKmFee: Number(existing.perKmFee),
+        minimumFee: existing.minimumFee === null ? null : Number(existing.minimumFee),
+        returnFee: existing.returnFee === null ? null : Number(existing.returnFee),
+        driverCommissionPercentage:
+          existing.driverCommissionPercentage === null
+            ? null
+            : Number(existing.driverCommissionPercentage),
+      };
+      const after = {
+        baseFee: Number(saved.baseFee),
+        includedDistanceKm: Number(saved.includedDistanceKm),
+        perKmFee: Number(saved.perKmFee),
+        minimumFee: saved.minimumFee === null ? null : Number(saved.minimumFee),
+        returnFee: saved.returnFee === null ? null : Number(saved.returnFee),
+        driverCommissionPercentage:
+          saved.driverCommissionPercentage === null
+            ? null
+            : Number(saved.driverCommissionPercentage),
+      };
+
+      await this.audit.record(
+        {
+          actorUserId,
+          action: 'PRICING_TABLE_UPDATED',
+          entityType: 'PRICING_TABLE',
+          entityId: saved.id,
+          summary:
+            `Tabela de preços de ${saved.serviceType.name}` +
+            `${saved.company ? ` para ${saved.company.tradeName}` : ' geral'} atualizada.` +
+            (saved.driverCommissionPercentage === null
+              ? ''
+              : ` Divisão: ${Number(saved.driverCommissionPercentage)}% entregador e ${Number((100 - Number(saved.driverCommissionPercentage)).toFixed(2))}% plataforma.`),
+          metadata: { before, after },
+        },
+        tx,
+      );
+
+      return saved;
+    });
+
+    return this.toItem(updated);
+  }
+
+  async remove(id: string, actorUserId: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.pricingTable.findUnique({
+        where: { id },
+        include: { serviceType: true, company: { select: { tradeName: true } } },
+      });
+      if (!existing) {
+        throw new NotFoundException('Tabela de preços não encontrada.');
+      }
+
+      await tx.pricingTable.delete({ where: { id } });
+      await this.audit.record(
+        {
+          actorUserId,
+          action: 'PRICING_TABLE_DELETED',
+          entityType: 'PRICING_TABLE',
+          entityId: existing.id,
+          summary: `Tabela de preços de ${existing.serviceType.name}${existing.company ? ` para ${existing.company.tradeName}` : ' geral'} excluída.`,
+          metadata: {
+            active: existing.active,
+            baseFee: Number(existing.baseFee),
+            includedDistanceKm: Number(existing.includedDistanceKm),
+            perKmFee: Number(existing.perKmFee),
+            minimumFee: existing.minimumFee === null ? null : Number(existing.minimumFee),
+            returnFee: existing.returnFee === null ? null : Number(existing.returnFee),
+            driverCommissionPercentage:
+              existing.driverCommissionPercentage === null
+                ? null
+                : Number(existing.driverCommissionPercentage),
+          },
+        },
+        tx,
+      );
+    });
   }
 
   async deactivate(id: string, actorUserId: string): Promise<PricingTableItem> {
