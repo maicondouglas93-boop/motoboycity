@@ -45,6 +45,8 @@ import { generateStorePrintAgentKey } from './store-print-key.util';
 export const LATEST_PRINT_AGENT_VERSION = '1.1.0';
 /** Versão mínima do agente capaz de imprimir documentos de teste e fechamento de caixa. */
 export const MIN_DOCUMENT_PRINT_AGENT_VERSION = '1.1.0';
+/** Versão mínima do agente que lê `item.observacao` diretamente; versões anteriores recebem como grupo "Observação". */
+export const MIN_ITEM_NOTE_PRINT_AGENT_VERSION = '1.2.0';
 export const DEFAULT_PRINT_AGENT_DOWNLOAD_URL =
   'https://github.com/maicondouglas93-boop/motoboycity/releases/latest/download/MOTOboyCity-Impressao-Setup.exe';
 
@@ -159,6 +161,56 @@ function toAgentJob(row: StorePrintJob): JobImpressaoParaAgente {
   return {
     ...toJobItem(row),
     payload: row.payload as unknown as PayloadJobImpressao,
+  };
+}
+
+function hasItemNotes(order: PedidoDaLoja): boolean {
+  return order.itens.some((item) => Boolean(item.observacao?.trim()));
+}
+
+/**
+ * Garante que versões `< 1.2.0` do programa `MOTOboyCity Impressão` (como a
+ * `1.1.0` já instalada nas lojas) imprimam observações por item sem exigir
+ * reinstalação imediata do `.exe` e sem poluir o JSON salvo no banco.
+ */
+export function adaptAgentJobForVersion(
+  job: JobImpressaoParaAgente,
+  appVersion: string | null | undefined,
+): JobImpressaoParaAgente {
+  if (isSemverAtLeast(appVersion, MIN_ITEM_NOTE_PRINT_AGENT_VERSION)) {
+    return job;
+  }
+  const payload = job.payload;
+  if (payload.documentType && payload.documentType !== 'ORDER') {
+    return job;
+  }
+  const orderPayload = payload as PayloadComandaImpressao;
+  if (!hasItemNotes(orderPayload.order)) {
+    return job;
+  }
+
+  return {
+    ...job,
+    payload: {
+      ...orderPayload,
+      order: {
+        ...orderPayload.order,
+        itens: orderPayload.order.itens.map((item) => {
+          const obs = item.observacao?.trim();
+          if (!obs) return item;
+          const existingGroups =
+            item.grupos && item.grupos.length > 0
+              ? item.grupos
+              : item.escolhas.length > 0
+                ? [{ grupo: 'Opções', opcoes: item.escolhas }]
+                : [];
+          return {
+            ...item,
+            grupos: [...existingGroups, { grupo: 'Observação', opcoes: [obs] }],
+          };
+        }),
+      },
+    },
   };
 }
 
@@ -343,7 +395,7 @@ export class StorePrintingService {
         },
       });
 
-      const agentJob = toAgentJob(created);
+      const agentJob = await this.adaptJobForActiveAgent(companyId, toAgentJob(created));
       this.realtimeGateway?.emitStorePrintJob(companyId, agentJob);
       return toJobItem(created);
     } catch (error) {
@@ -398,7 +450,8 @@ export class StorePrintingService {
       },
     });
 
-    this.realtimeGateway?.emitStorePrintJob(companyId, toAgentJob(created));
+    const agentJob = await this.adaptJobForActiveAgent(companyId, toAgentJob(created));
+    this.realtimeGateway?.emitStorePrintJob(companyId, agentJob);
     return toJobItem(created);
   }
 
@@ -581,7 +634,7 @@ export class StorePrintingService {
       take: 20,
     });
 
-    return rows.map(toAgentJob);
+    return rows.map((row) => adaptAgentJobForVersion(toAgentJob(row), agentRow?.appVersion));
   }
 
   async claimJobForAgent(
@@ -621,8 +674,30 @@ export class StorePrintingService {
       );
     }
 
-    const row = await this.prisma.storePrintJob.findUniqueOrThrow({ where: { id: jobId } });
-    return toAgentJob(row);
+    const [row, agentRow] = await Promise.all([
+      this.prisma.storePrintJob.findUniqueOrThrow({ where: { id: jobId } }),
+      this.prisma.storePrintAgent.findUnique({
+        where: { id: agent.id },
+        select: { appVersion: true },
+      }),
+    ]);
+    return adaptAgentJobForVersion(toAgentJob(row), agentRow?.appVersion);
+  }
+
+  private async adaptJobForActiveAgent(
+    companyId: string,
+    job: JobImpressaoParaAgente,
+  ): Promise<JobImpressaoParaAgente> {
+    const payload = job.payload;
+    if (payload.documentType && payload.documentType !== 'ORDER') return job;
+    if (!hasItemNotes((payload as PayloadComandaImpressao).order)) return job;
+
+    const activeAgent = await this.prisma.storePrintAgent.findFirst({
+      where: { companyId, status: 'ACTIVE' },
+      orderBy: { createdAt: 'desc' },
+      select: { appVersion: true },
+    });
+    return adaptAgentJobForVersion(job, activeAgent?.appVersion);
   }
 
   async ackJobForAgent(

@@ -133,6 +133,8 @@ export interface ItemDoPedido {
    */
   grupos?: EscolhasDoGrupo[];
   quantidade: number;
+  /** Observação específica deste item (ex.: "sem cebola", "ponto da carne"). */
+  observacao?: string;
   /** Preço de uma unidade, com tamanho e escolhas, SEM promoção. */
   unitario: number;
   /**

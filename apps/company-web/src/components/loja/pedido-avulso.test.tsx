@@ -134,4 +134,51 @@ describe('Lançar pedido avulso em Vendas', () => {
       totalVisto: 15,
     });
   });
+
+  it('envia observação por item (do modal ou editada na lista) e observação geral do pedido', async () => {
+    const consulta = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={consulta}>
+        <NovoPedidoAvulsoPage />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(await screen.findByLabelText('Nome'), { target: { value: CLIENTE.name } });
+    fireEvent.change(screen.getByLabelText('Telefone com DDD'), {
+      target: { value: CLIENTE.phone },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar X-Burger' }));
+    const detalhe = await screen.findByRole('dialog', { name: 'X-Burger' });
+    fireEvent.change(within(detalhe).getByLabelText('Observação do item'), {
+      target: { value: 'sem cebola' },
+    });
+    fireEvent.click(within(detalhe).getByRole('button', { name: /^Adicionar/ }));
+
+    const obsItemNaLista = screen.getByLabelText('Observação de X-Burger');
+    expect(obsItemNaLista).toHaveValue('sem cebola');
+    fireEvent.change(obsItemNaLista, { target: { value: 'sem cebola e sem tomate' } });
+
+    fireEvent.change(screen.getByLabelText('Observações do pedido (opcional)'), {
+      target: { value: 'enviar guardanapos' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lançar pedido' }));
+
+    expect(await screen.findByText(/Pedido #42 lançado/)).toBeInTheDocument();
+    expect(mocks.criarAvulso).toHaveBeenCalledWith(
+      'token',
+      expect.objectContaining({
+        observacao: 'enviar guardanapos',
+        itens: [
+          {
+            produtoId: PRODUTO.id,
+            tamanhoId: null,
+            escolhas: [],
+            quantidade: 1,
+            observacao: 'sem cebola e sem tomate',
+          },
+        ],
+      }),
+    );
+  });
 });

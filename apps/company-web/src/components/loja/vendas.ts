@@ -72,6 +72,7 @@ export function paraVenda(pedido: PedidoDaLoja): VendaNoPainel {
             })),
           }
         : {}),
+      ...(item.observacao ? { observacao: item.observacao } : {}),
       total: item.total,
       ...(item.promocao
         ? { promocao: { rotulo: item.promocao.rotulo, desconto: item.promocao.desconto } }

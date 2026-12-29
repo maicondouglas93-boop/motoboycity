@@ -150,6 +150,11 @@ export function ComandaDaVenda({
                   <p className={estilos['escolhas']}>{item.escolhas.join(' · ')}</p>
                 )
               )}
+              {item.observacao?.trim() && (
+                <p className={estilos['escolhas']}>
+                  <strong>Obs.:</strong> {item.observacao.trim()}
+                </p>
+              )}
             </li>
           ))}
         </ul>

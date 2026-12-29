@@ -1582,4 +1582,29 @@ describe('StoreOrdersService', () => {
       expect.objectContaining({ where: { companyId: EMPRESA, customerAuthId: CLIENTE } }),
     );
   });
+
+  it('salva observação por item aparada e omite quando em branco', async () => {
+    const comObs = pedido({
+      itens: [
+        {
+          ...pedido().itens[0]!,
+          observacao: '  sem cebola  ',
+        },
+      ],
+    });
+    const feito = await service.checkout('acai', CLIENTE, comObs);
+    expect(feito.itens[0]?.observacao).toBe('sem cebola');
+
+    const semObs = pedido({
+      itens: [
+        {
+          ...pedido().itens[0]!,
+          observacao: '   ',
+        },
+      ],
+    });
+    const feitoSemObs = await service.checkout('acai', CLIENTE, semObs);
+    expect(feitoSemObs.itens[0]?.observacao).toBeUndefined();
+    expect(feitoSemObs.itens[0]).not.toHaveProperty('observacao');
+  });
 });

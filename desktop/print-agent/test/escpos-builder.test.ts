@@ -260,3 +260,22 @@ test('buildCashClosingReceiptBuffer gera fechamento de caixa 80 mm com gaveta, p
   assert.ok(text.includes('#88 Cliente Desistiu'));
   assert.ok(buf.includes(Buffer.from([0x1d, 0x56, 0x42, 0x03])), 'deve cortar papel');
 });
+
+test('buildOrderReceiptBuffer imprime observacao especifica do item', () => {
+  const base = samplePayload();
+  const buf = buildOrderReceiptBuffer(
+    samplePayload({
+      order: {
+        ...base.order,
+        itens: [
+          {
+            ...base.order.itens[0]!,
+            observacao: 'Sem cebola',
+          },
+        ],
+      },
+    }),
+  );
+  const text = buf.toString('latin1');
+  assert.ok(text.includes('OBS: Sem cebola'));
+});

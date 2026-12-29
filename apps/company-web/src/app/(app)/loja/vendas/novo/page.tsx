@@ -162,12 +162,16 @@ function FormularioAvulso({
       id: idDoPedido.current,
       modalidade,
       agendadoPara: null,
-      itens: itens.map((item) => ({
-        produtoId: item.produtoId,
-        tamanhoId: item.tamanhoId ?? null,
-        escolhas: item.escolhaIds ?? [],
-        quantidade: item.quantidade,
-      })),
+      itens: itens.map((item) => {
+        const obsItem = item.observacao?.trim();
+        return {
+          produtoId: item.produtoId,
+          tamanhoId: item.tamanhoId ?? null,
+          escolhas: item.escolhaIds ?? [],
+          quantidade: item.quantidade,
+          ...(obsItem ? { observacao: obsItem } : {}),
+        };
+      }),
       cliente: { nome, telefone },
       entrega: entrega
         ? {
@@ -257,31 +261,47 @@ function FormularioAvulso({
                   {itens.map((item, indice) => (
                     <li
                       key={indice}
-                      className="flex items-center justify-between gap-3 py-2 text-sm"
+                      className="space-y-2 py-2.5 text-sm"
                     >
-                      <div>
-                        <p>
-                          {item.quantidade}× {item.nome}
-                          {item.tamanho ? ` · ${item.tamanho}` : ''}
-                        </p>
-                        {item.escolhas.length > 0 && (
-                          <p className="text-xs text-muted-foreground">
-                            {item.escolhas.join(', ')}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <p>
+                            {item.quantidade}× {item.nome}
+                            {item.tamanho ? ` · ${item.tamanho}` : ''}
                           </p>
-                        )}
+                          {item.escolhas.length > 0 && (
+                            <p className="text-xs text-muted-foreground">
+                              {item.escolhas.join(', ')}
+                            </p>
+                          )}
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`Retirar ${item.nome}`}
+                          onClick={() => {
+                            setItens((atuais) => atuais.filter((_, i) => i !== indice));
+                            setTotalDaApi(undefined);
+                          }}
+                        >
+                          <Trash2 className="size-4" aria-hidden="true" />
+                        </Button>
                       </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`Retirar ${item.nome}`}
-                        onClick={() => {
-                          setItens((atuais) => atuais.filter((_, i) => i !== indice));
-                          setTotalDaApi(undefined);
+                      <Input
+                        aria-label={`Observação de ${item.nome}`}
+                        placeholder="Obs. do item (ex.: sem cebola)"
+                        maxLength={140}
+                        value={item.observacao ?? ''}
+                        onChange={(e) => {
+                          const valor = e.target.value;
+                          setItens((atuais) =>
+                            atuais.map((atual, i) =>
+                              i === indice ? { ...atual, observacao: valor } : atual,
+                            ),
+                          );
                         }}
-                      >
-                        <Trash2 className="size-4" aria-hidden="true" />
-                      </Button>
+                      />
                     </li>
                   ))}
                 </ul>
@@ -425,9 +445,10 @@ function FormularioAvulso({
                 </fieldset>
               )}
               <label className="grid gap-1 text-sm">
-                Observação (opcional)
+                Observações do pedido (opcional)
                 <Input
                   maxLength={200}
+                  placeholder="Ex.: sem cebola, tirar talheres, entregar na portaria..."
                   value={observacao}
                   onChange={(e) => setObservacao(e.target.value)}
                 />
@@ -468,6 +489,7 @@ function FormularioAvulso({
               jaNaSacola={itens
                 .filter((item) => item.produtoId === selecionado.id)
                 .reduce((soma, item) => soma + item.quantidade, 0)}
+              permitirObservacao
               onFechar={() => setProdutoId(null)}
               onAdicionar={(item) => {
                 setItens((atuais) => [...atuais, item]);

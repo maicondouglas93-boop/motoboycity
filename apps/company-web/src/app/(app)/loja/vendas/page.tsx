@@ -950,6 +950,11 @@ function CartaoDaVenda({
                         {item.escolhas.join(' · ')}
                       </span>
                     )}
+                    {item.observacao?.trim() && (
+                      <span className="mt-0.5 block text-xs font-medium text-warning">
+                        Obs.: {item.observacao.trim()}
+                      </span>
+                    )}
                     {item.promocao && (
                       <span className="block text-xs font-medium text-emerald-700 dark:text-emerald-400">
                         {item.promocao.rotulo} · desconto de {moeda(item.promocao.desconto)}

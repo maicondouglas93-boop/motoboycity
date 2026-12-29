@@ -46,3 +46,39 @@ describe('storeCheckoutSchema — CEP', () => {
     }
   });
 });
+
+describe('storeCheckoutSchema — observação por item', () => {
+  it('aceita observação válida, com espaços, nula ou omitida', () => {
+    for (const extra of [{ observacao: '  sem cebola  ' }, { observacao: null }, {}]) {
+      const base = pedido('36980000');
+      const resultado = storeCheckoutSchema.safeParse({
+        ...base,
+        itens: [{ produtoId: 'p1', tamanhoId: null, escolhas: [], quantidade: 1, ...extra }],
+      });
+      expect(resultado.success).toBe(true);
+    }
+  });
+
+  it('recusa observação de item acima de 140 caracteres', () => {
+    const base = pedido('36980000');
+    const resultado = storeCheckoutSchema.safeParse({
+      ...base,
+      itens: [
+        {
+          produtoId: 'p1',
+          tamanhoId: null,
+          escolhas: [],
+          quantidade: 1,
+          observacao: 'a'.repeat(141),
+        },
+      ],
+    });
+    expect(resultado.success).toBe(false);
+    if (!resultado.success) {
+      expect(resultado.error.issues[0]).toMatchObject({
+        path: ['itens', 0, 'observacao'],
+        message: 'Use no máximo 140 caracteres na observação do item.',
+      });
+    }
+  });
+});

@@ -34,6 +34,8 @@ export interface ItemEscolhido {
   tamanhoId?: string | null;
   escolhaIds?: string[];
   quantidade: number;
+  /** Observação específica deste item (ex.: "sem cebola"). */
+  observacao?: string;
   /** Preço unitário já com tamanho e escolhas somados. */
   unitario: number;
   /** Só no combo: o que ele leva, em texto ("1× X-Burger, 1× Batata"). A sacola e o pedido o mostram. */
@@ -62,6 +64,7 @@ export function FolhaDoProduto({
   promocoes = [],
   instante = null,
   jaNaSacola = 0,
+  permitirObservacao = false,
   onFechar,
   onAdicionar,
 }: {
@@ -71,6 +74,8 @@ export function FolhaDoProduto({
   instante?: number | null;
   /** Quantas unidades deste produto já estão na sacola: descontam do que cabe, com estoque curto. */
   jaNaSacola?: number;
+  /** Exibe campo opcional de observação por item (usado no lançamento de pedido avulso). */
+  permitirObservacao?: boolean;
   paleta: Paleta;
   corDeAcao: string;
   /** Loja fechada: dá para olhar o cardápio, não dá para pedir. */
@@ -89,6 +94,7 @@ export function FolhaDoProduto({
   const [tamanhoId, setTamanhoId] = useState<string | null>(disponiveis[0]?.id ?? null);
   const [marcadas, setMarcadas] = useState<Record<string, string[]>>({});
   const [quantidade, setQuantidade] = useState(1);
+  const [observacao, setObservacao] = useState('');
 
   /*
    * O estoque, como a página o sabe: esgotado não se pede; com poucas unidades, cabe só o que
@@ -263,7 +269,8 @@ export function FolhaDoProduto({
             <button
               type="button"
               disabled={!aberta || faltando.length > 0 || semUnidades}
-              onClick={(evento) =>
+              onClick={(evento) => {
+                const observacaoLimpa = observacao.trim();
                 onAdicionar(
                   {
                     produtoId: produto.id,
@@ -273,12 +280,15 @@ export function FolhaDoProduto({
                     tamanhoId: tamanho?.id ?? null,
                     escolhaIds: escolhidas.map((escolha) => escolha.id),
                     quantidade,
+                    ...(permitirObservacao && observacaoLimpa
+                      ? { observacao: observacaoLimpa }
+                      : {}),
                     unitario,
                     ...(produto.combo ? { inclui: descricaoDoCombo(produto.combo.itens) } : {}),
                   },
                   evento.currentTarget.getBoundingClientRect(),
-                )
-              }
+                );
+              }}
               className="flex h-12 flex-1 items-center justify-between rounded-xl px-4 text-sm font-semibold disabled:opacity-40"
               style={{ backgroundColor: corDeAcao, color: textoSobre(corDeAcao) }}
             >
@@ -383,6 +393,31 @@ export function FolhaDoProduto({
           </section>
         );
       })}
+
+      {permitirObservacao && (
+        <section>
+          <SecaoTitulo paleta={paleta} titulo="Observação do item" regra="Opcional" obrigatorio={false} />
+          <div className="px-4 py-3">
+            <textarea
+              aria-label="Observação do item"
+              rows={2}
+              maxLength={140}
+              placeholder="Ex.: sem cebola, ponto da carne, molho à parte"
+              value={observacao}
+              onChange={(evento) => setObservacao(evento.target.value)}
+              className="w-full resize-none rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2"
+              style={{
+                borderColor: paleta.linha,
+                color: paleta.texto,
+                backgroundColor: paleta.fundo,
+              }}
+            />
+            <p className="mt-1 text-right text-xs" style={{ color: paleta.suave }}>
+              {observacao.length}/140
+            </p>
+          </div>
+        </section>
+      )}
     </FolhaDeBaixo>
   );
 }

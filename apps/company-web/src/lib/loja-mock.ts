@@ -324,6 +324,8 @@ export interface ItemDeVenda {
   grupos?: EscolhasDoGrupo[];
   /** Só na linha de um combo: o que ele levava (por unidade do combo). */
   combo?: Array<{ nome: string; tamanho: string | null; quantidade: number }>;
+  /** Observação específica deste item (ex.: "sem cebola"). */
+  observacao?: string;
   /** O que a linha custa, já com a promoção: é o que o cliente paga. */
   total: number;
   /** A promoção que baixou a linha, como estava na compra. Ausente: sem desconto. */

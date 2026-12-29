@@ -92,11 +92,15 @@ export function buildOrderReceiptHtml(
           )})</div>`
         : '';
 
+      const obsHtml = item.observacao?.trim()
+        ? `<div class="grupo"><strong>Obs.:</strong> ${escapeHtml(item.observacao.trim())}</div>`
+        : '';
+
       return `<div class="item">
         <div class="row"><strong>${item.quantidade}× ${escapeHtml(item.nome)}${
           item.tamanho ? ` — ${escapeHtml(item.tamanho)}` : ''
         }</strong><span>${escapeHtml(moeda(item.total))}</span></div>
-        ${promoHtml}${comboHtml}${gruposHtml}
+        ${promoHtml}${comboHtml}${gruposHtml}${obsHtml}
       </div>`;
     })
     .join('');

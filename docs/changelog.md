@@ -18539,3 +18539,16 @@ Nenhuma alteração em produção, deploy, migration, commit ou push realizada n
   - Novo diálogo `EditPricingTableDialog`, utilitário `pricing-table-form.ts`, botões de editar/excluir em `/configuracoes/tabela-de-precos` e testes em `apps/admin-web/test/pricing-table-crud.test.mjs`.
 - **Status:** publicada na `main`.
 - **Validações na base limpa da `main` (`1718ffd`):** `pnpm --filter @motoboycity/validation run build`, `pnpm typecheck` (8/8), `pnpm lint` (8/8, 0 erros), `git diff --check`, API Jest (`admin-pricing-tables`: 36/36), `nest build`, `admin-web` test (`82/82`) e `next build` (39/39 rotas) aprovados. *(E2E com PostgreSQL descartável não reexecutado nesta publicação.)*
+
+
+## 2026-12-29 — Observações por item no pedido avulso da loja online
+
+- **Decisão:** permitir registrar observações específicas por item (ex.: `"sem cebola"`, `"ponto da carne"`) no lançamento de pedido avulso (`/loja/vendas/novo`) — tanto no modal do produto (`FolhaDoProduto` com `permitirObservacao`) quanto inline na lista de itens — e tornar mais claro o campo de observações gerais do pedido. Sem alteração de schema ou migration (armazenado no JSON `StoreOrder.items`).
+- **Contratos e API:**
+  - `observacao` opcional/anulável (máx. 140 caracteres) em `itemSchema` (`packages/validation/src/company/store-checkout.schema.ts`) e `ItemDoPedido` (`packages/types/src/store-order.ts`).
+  - `StoreOrdersService` (`precificar`): persiste `item.observacao` aparada e omite quando vazia.
+  - `StorePrintingService`: `adaptAgentJobForVersion()` entrega `item.observacao` como grupo `"Observação"` para agentes `< 1.2.0` (ex.: `MOTOboyCity Impressão v1.1.0` já instalado), garantindo impressão imediata sem reinstalar o `.exe` e sem poluir o banco.
+- **Painel (`company-web`) e agente desktop (`desktop/print-agent`):**
+  - Exibição de `item.observacao` em `/loja/vendas`, na comanda 80 mm (`ComandaDaVenda`) e suporte nativo em `escpos-builder.ts` / `html-receipt.ts` para futuras releases.
+- **Status:** publicada na `main`.
+- **Validações na base limpa da `main` (`38efe41`):** `pnpm typecheck` (8/8), `pnpm lint` (8/8, 0 erros), `git diff --check`, API Jest (`store-checkout`, `store-orders`, `store-printing`: 6/6 suítes, 173/173), `nest build`, `company-web` Vitest (74/74 arquivos, 693/693), `next build` (45/45 rotas), testes `desktop/print-agent` (9/9) e checagem TypeScript dos 3 arquivos alterados do agente (`exit 0`) aprovados.

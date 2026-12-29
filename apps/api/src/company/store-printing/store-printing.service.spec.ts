@@ -15,6 +15,7 @@ import {
   CONFIGURACAO_IMPRESSAO_INICIAL,
   LATEST_PRINT_AGENT_VERSION,
   StorePrintingService,
+  adaptAgentJobForVersion,
   isSemverAtLeast,
 } from './store-printing.service';
 
@@ -520,5 +521,96 @@ describe('StorePrintingService', () => {
     expect(isSemverAtLeast('1.0.1', '1.1.0')).toBe(false);
     expect(isSemverAtLeast('1.0.0', '1.1.0')).toBe(false);
     expect(isSemverAtLeast(null, '1.1.0')).toBe(false);
+  });
+
+  it('adaptAgentJobForVersion adapta observação do item como grupo para agentes < 1.2.0 e evita duplicar em >= 1.2.0', () => {
+    const baseOrder = pedidoExemplo({
+      itens: [
+        {
+          ...pedidoExemplo().itens[0]!,
+          grupos: [{ grupo: 'Adicionais', opcoes: ['Bacon extra'] }],
+          observacao: 'Sem cebola',
+        },
+      ],
+    });
+    const job = {
+      id: 'job-obs-1',
+      documentType: 'ORDER' as const,
+      storeOrderId: baseOrder.id,
+      orderNumber: baseOrder.numero,
+      label: null,
+      trigger: 'AUTO_ON_ARRIVAL' as const,
+      status: 'PENDING' as const,
+      copies: 1,
+      attempts: 0,
+      lastError: null,
+      claimedAt: null,
+      printedAt: null,
+      createdAt: new Date().toISOString(),
+      payload: {
+        documentType: 'ORDER' as const,
+        storeName: 'Lanchonete Central',
+        copies: 1,
+        autoCut: true,
+        beepOnPrint: true,
+        order: baseOrder,
+      },
+    };
+
+    const legacy = adaptAgentJobForVersion(job, '1.1.0');
+    const legacyGroups = (legacy.payload as { order: PedidoDaLoja }).order.itens[0]?.grupos;
+    expect(legacyGroups).toEqual([
+      { grupo: 'Adicionais', opcoes: ['Bacon extra'] },
+      { grupo: 'Observação', opcoes: ['Sem cebola'] },
+    ]);
+    // Não muta o payload original salvo no banco.
+    expect(baseOrder.itens[0]?.grupos).toEqual([
+      { grupo: 'Adicionais', opcoes: ['Bacon extra'] },
+    ]);
+
+    const modern = adaptAgentJobForVersion(job, '1.2.0');
+    expect(modern).toBe(job);
+  });
+
+  it('adaptAgentJobForVersion preserva escolhas planas quando não havia grupos no item', () => {
+    const baseOrder = pedidoExemplo({
+      itens: [
+        {
+          ...pedidoExemplo().itens[0]!,
+          escolhas: ['Molho verde'],
+          grupos: [],
+          observacao: 'Bem passado',
+        },
+      ],
+    });
+    const job = {
+      id: 'job-obs-2',
+      documentType: 'ORDER' as const,
+      storeOrderId: baseOrder.id,
+      orderNumber: baseOrder.numero,
+      label: null,
+      trigger: 'MANUAL' as const,
+      status: 'PENDING' as const,
+      copies: 1,
+      attempts: 0,
+      lastError: null,
+      claimedAt: null,
+      printedAt: null,
+      createdAt: new Date().toISOString(),
+      payload: {
+        documentType: 'ORDER' as const,
+        storeName: 'Lanchonete Central',
+        copies: 1,
+        autoCut: true,
+        beepOnPrint: true,
+        order: baseOrder,
+      },
+    };
+
+    const legacy = adaptAgentJobForVersion(job, '1.1.0');
+    expect((legacy.payload as { order: PedidoDaLoja }).order.itens[0]?.grupos).toEqual([
+      { grupo: 'Opções', opcoes: ['Molho verde'] },
+      { grupo: 'Observação', opcoes: ['Bem passado'] },
+    ]);
   });
 });

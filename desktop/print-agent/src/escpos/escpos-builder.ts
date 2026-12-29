@@ -394,6 +394,10 @@ function writeSingleCopy(
     } else if (item.escolhas.length > 0) {
       w.wrapped(item.escolhas.join(' - '), COLS, '  ');
     }
+
+    if (item.observacao && item.observacao.trim()) {
+      w.bold(true).wrapped(`OBS: ${item.observacao.trim()}`, COLS, '  ').bold(false);
+    }
   }
 
   // Observação do cliente

@@ -293,4 +293,28 @@ describe('a comanda de um pedido com combo', () => {
     expect(texto()).not.toContain('Cada combo leva:');
     expect(screen.getAllByText(/leva:/)).toHaveLength(1);
   });
+
+  it('exibe observação específica do item na comanda', () => {
+    render(
+      <ComandaDaVenda
+        venda={{
+          ...VENDA,
+          itens: [
+            {
+              nome: 'X-Burger',
+              quantidade: 1,
+              tamanho: null,
+              escolhas: [],
+              observacao: 'Sem cebola e bem passado',
+              total: 22,
+            },
+          ],
+        }}
+        loja="Lanches do Zé"
+        impressoEm="2026-09-25T22:15:00.000Z"
+      />,
+    );
+
+    expect(texto()).toContain('Obs.: Sem cebola e bem passado');
+  });
 });

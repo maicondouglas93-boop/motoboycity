@@ -276,6 +276,7 @@ function precificar(item: ItemPedido, produto: PublicStoreProduct | undefined): 
     });
   }
 
+  const observacao = item.observacao?.trim() || undefined;
   const unitario = centavos(base) + adicionais;
   return {
     item: {
@@ -298,6 +299,7 @@ function precificar(item: ItemPedido, produto: PublicStoreProduct | undefined): 
           }
         : {}),
       quantidade: item.quantidade,
+      ...(observacao ? { observacao } : {}),
       unitario: reais(unitario),
       total: reais(unitario * item.quantidade),
     },

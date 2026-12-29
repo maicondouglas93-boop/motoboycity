@@ -30,6 +30,7 @@ export interface ItemDoPedido {
   combo?: ItemDeComboDoPedido[];
   grupos?: EscolhasDoGrupo[];
   quantidade: number;
+  observacao?: string;
   unitario: number;
   total: number;
   totalOriginal?: number;

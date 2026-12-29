@@ -31,6 +31,9 @@ const itemSchema = z.object({
     .int('A quantidade é um número inteiro.')
     .min(1, 'A quantidade mínima é 1.')
     .max(99, 'Use no máximo 99 de cada item.'),
+  observacao: textoCurto(140, 'Use no máximo 140 caracteres na observação do item.')
+    .nullable()
+    .optional(),
 });
 
 const enderecoSchema = z.object({
