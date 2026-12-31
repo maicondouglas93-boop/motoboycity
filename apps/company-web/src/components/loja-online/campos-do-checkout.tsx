@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 import estilos from '@/components/loja-online/loja.module.css';
-import type { Paleta } from '@/components/loja-online/paleta';
+import { textoSobre, type Paleta } from '@/components/loja-online/paleta';
 
 /**
  * As peças do formulário do checkout.
@@ -23,14 +23,19 @@ function estiloDoControle(paleta: Paleta, invalido: boolean): CSSProperties {
 export function Secao({
   titulo,
   paleta,
+  semBordaSuperior = false,
   children,
 }: {
   titulo: string;
   paleta: Paleta;
+  semBordaSuperior?: boolean;
   children: ReactNode;
 }) {
   return (
-    <section className="border-t px-4 py-5" style={{ borderColor: paleta.linha }}>
+    <section
+      className={`${semBordaSuperior ? '' : 'border-t '}px-4 py-5`}
+      style={semBordaSuperior ? undefined : { borderColor: paleta.linha }}
+    >
       <h2 className="mb-3 text-base font-semibold">{titulo}</h2>
       {children}
     </section>
@@ -210,58 +215,113 @@ export function CampoDeTexto({
  * ser um amarelo que some no branco.
  */
 export function Segmentado<T extends string>({
+  id,
   nome,
   rotulo,
   valor,
   opcoes,
   aoMudar,
   paleta,
+  erro,
+  corDeDestaque,
 }: {
+  id?: string;
   nome: string;
   rotulo: string;
-  valor: T;
+  valor: T | null;
   opcoes: ReadonlyArray<{
     valor: T;
     titulo: string;
     detalhe?: string;
+    icone?: ReactNode;
     desabilitada?: boolean;
   }>;
   aoMudar: (valor: T) => void;
   paleta: Paleta;
+  erro?: string;
+  corDeDestaque?: string;
 }) {
+  const destaque = corDeDestaque ?? paleta.texto;
+  const mostrarErro = Boolean(erro);
+  const idErro = id && mostrarErro ? `${id}-erro` : undefined;
+
   return (
-    <div role="radiogroup" aria-label={rotulo} className="grid grid-cols-2 gap-2">
-      {opcoes.map((opcao) => {
-        const marcada = opcao.valor === valor;
-        return (
-          <label
-            key={opcao.valor}
-            className={`${estilos['opcao']} flex flex-col gap-0.5 rounded-lg border p-3 ${
-              opcao.desabilitada ? 'cursor-not-allowed opacity-55' : 'cursor-pointer'
-            }`}
-            style={{
-              borderColor: marcada ? paleta.texto : paleta.contorno,
-              backgroundColor: marcada ? paleta.superficie : paleta.fundo,
-              boxShadow: marcada ? `inset 0 0 0 1px ${paleta.texto}` : undefined,
-            }}
-          >
-            <input
-              type="radio"
-              name={nome}
-              className="sr-only"
-              checked={marcada}
-              disabled={opcao.desabilitada}
-              onChange={() => aoMudar(opcao.valor)}
-            />
-            <span className="text-base font-semibold">{opcao.titulo}</span>
-            {opcao.detalhe && (
-              <span className="text-sm text-pretty" style={{ color: paleta.suave }}>
-                {opcao.detalhe}
+    <div>
+      <div
+        id={id}
+        role="radiogroup"
+        aria-label={rotulo}
+        aria-invalid={mostrarErro ? true : undefined}
+        aria-describedby={idErro}
+        className="grid grid-cols-2 gap-2"
+      >
+        {opcoes.map((opcao, indice) => {
+          const marcada = opcao.valor === valor;
+          const borda = marcada
+            ? destaque
+            : mostrarErro && valor === null
+              ? paleta.erro
+              : paleta.contorno;
+          return (
+            <label
+              key={opcao.valor}
+              className={`${estilos['opcao']} relative flex flex-col gap-1 rounded-lg border p-3 transition-colors ${
+                opcao.desabilitada ? 'cursor-not-allowed opacity-55' : 'cursor-pointer'
+              }`}
+              style={{
+                borderColor: borda,
+                backgroundColor: marcada ? paleta.superficie : paleta.fundo,
+                boxShadow: marcada ? `inset 0 0 0 1px ${destaque}` : undefined,
+              }}
+            >
+              <input
+                id={id && indice === 0 ? `${id}-primeira` : undefined}
+                type="radio"
+                name={nome}
+                className="sr-only"
+                checked={marcada}
+                disabled={opcao.desabilitada}
+                onChange={() => aoMudar(opcao.valor)}
+              />
+              <span className="flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-1.5 text-base font-semibold">
+                  {opcao.icone}
+                  <span className="truncate">{opcao.titulo}</span>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="flex size-4 shrink-0 items-center justify-center rounded-full border"
+                  style={{
+                    borderColor: marcada ? destaque : paleta.contorno,
+                    backgroundColor: marcada ? destaque : 'transparent',
+                  }}
+                >
+                  {marcada && (
+                    <span
+                      className="size-1.5 rounded-full"
+                      style={{ backgroundColor: textoSobre(destaque) }}
+                    />
+                  )}
+                </span>
               </span>
-            )}
-          </label>
-        );
-      })}
+              {opcao.detalhe && (
+                <span className="text-sm text-pretty" style={{ color: paleta.suave }}>
+                  {opcao.detalhe}
+                </span>
+              )}
+            </label>
+          );
+        })}
+      </div>
+      {mostrarErro && (
+        <p
+          id={idErro}
+          className="mt-2 text-sm font-medium text-pretty"
+          style={{ color: paleta.erro }}
+        >
+          {erro}
+        </p>
+      )}
     </div>
   );
 }

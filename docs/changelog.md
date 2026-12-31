@@ -18564,3 +18564,14 @@ Nenhuma alteração em produção, deploy, migration, commit ou push realizada n
   - **Pagamento em dinheiro com troco sem ambiguidade:** deixa de exibir `"COBRAR R$ <total> NA ENTREGA"` quando há troco, destacando `ATENÇÃO: ENVIAR TROCO`, `LEVAR TROCO: R$ <troco>`, `RECEBER DO CLIENTE: R$ <trocoPara>` e `(Total do pedido: R$ <total>)`.
   - Versão do agente desktop atualizada para `1.2.0` (`desktop/print-agent/package.json` e `LATEST_PRINT_AGENT_VERSION` na API), mantendo `MIN_DOCUMENT_PRINT_AGENT_VERSION = '1.1.0'` para compatibilidade com lojas já instaladas.
 - **Status:** publicada na `main` com o instalador Windows `MOTOboyCity Impressão v1.2.0`.
+
+
+## 2026-12-31 — Checkout da loja online destaca retirada no topo sem abrir ou exigir endereço
+
+- **Problema:** lojas com entrega e retirada ativas abriam `/pedir/[slug]/sacola` com **Entrega** pré-selecionada e todos os campos de endereço expandidos após os itens/totais; antes do login com Google a tela já falava em *"com a entrega"* / *"guarda seu endereço"*; o `<label>` do `Segmentado` não tinha `relative` (risco de salto de rolagem no celular ao tocar no rádio `sr-only`); e o login na própria sacola não recarregava `clienteSalvo` nem pré-preenchia o nome do Google.
+- **Solução (`apps/company-web`, sem alteração de API/schema):**
+  - `campos-do-checkout.tsx`: `Segmentado` agora aceita `valor: T | null`, `id`, `erro`, `corDeDestaque` e `icone`, adiciona `relative` no `<label>` e exibe rádio visual claro + mensagem de erro quando falta escolher. `Secao` ganha `semBordaSuperior`.
+  - `conta.tsx`: `PorteiraDeLogin` aceita `motivo` (texto específico para retirada/entrega/indefinido) e `aoIniciarLogin`.
+  - `sacola.tsx`: move **Como você quer receber** para o topo do checkout (antes dos itens e visível antes do login); quando entrega e retirada estão ativas, não pré-seleciona entrega nem abre campos de endereço antes da escolha; na retirada mostra apenas local/instruções de retirada, dados pessoais (com `nome` pré-preenchido da conta Google) e pagamento (**Pagar na retirada**), mantendo login Google; usa `key={conta.usuarioId ?? 'anon'}` e preserva a modalidade em `sessionStorage` durante o login.
+  - `pedido-de-verdade.test.tsx`: nova suíte `Retirada na loja` cobrindo escolha obrigatória, envio sem endereço (`entrega: null`, abaixo do mínimo de entrega), abertura dos campos ao escolher entrega e loja só-retirada.
+- **Status:** publicada na `main`.

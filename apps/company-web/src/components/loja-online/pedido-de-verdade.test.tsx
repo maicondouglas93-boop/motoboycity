@@ -1137,3 +1137,178 @@ describe('Combo na sacola', () => {
     ).toBeInTheDocument();
   });
 });
+
+describe('Retirada na loja', () => {
+  const ENTREGA_E_RETIRADA: OperacaoPublica = {
+    ...OPERACAO,
+    entrega: { ...OPERACAO.entrega, ativa: true, pedidoMinimo: 100 },
+    retirada: {
+      ativa: true,
+      endereco: null,
+      instrucoes: 'Retire no balcão com seu nome.',
+      agendamento: false,
+    },
+  };
+  const ENDERECO_DA_LOJA = {
+    rua: 'Rua Vereador Paulo José de Almeida',
+    numero: '50',
+    complemento: 'casa',
+    bairro: '',
+    cidade: 'Lajinha',
+    estado: 'MG',
+  };
+
+  it('quando a loja oferece entrega e retirada, abre sem endereço e exige escolher a modalidade', async () => {
+    window.localStorage.removeItem(`loja:${SLUG}:user_1:cliente`);
+    render(
+      <Sacola
+        slug={SLUG}
+        cardapio={cardapio({
+          operacao: ENTREGA_E_RETIRADA,
+          enderecoDeRetirada: ENDERECO_DA_LOJA,
+        })}
+      />,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Como você quer receber' })).toBeInTheDocument();
+    expect(screen.getByText('Entrega ou retirada')).toBeInTheDocument();
+    expect(screen.getByText('escolha acima')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Entrega/ })).not.toBeChecked();
+    expect(screen.getByRole('radio', { name: /Retirar na loja/ })).not.toBeChecked();
+    expect(screen.queryByLabelText('Rua')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Número')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Bairro')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Cidade')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('UF')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('CEP')).not.toBeInTheDocument();
+    // Antes de escolher entrega, o mínimo de entrega não bloqueia o botão.
+    expect(screen.queryByText(/Pedido mínimo de/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Fazer pedido/ }));
+
+    expect(
+      await screen.findByText('Escolha se quer entrega ou retirada na loja.'),
+    ).toBeInTheDocument();
+    expect(mocks.checkout).not.toHaveBeenCalled();
+  });
+
+  it('escolher "Retirar na loja" mantém zero campos de endereço, pré-preenche nome e envia entrega: null', async () => {
+    window.localStorage.removeItem(`loja:${SLUG}:user_1:cliente`);
+    mocks.checkout.mockResolvedValue({ numero: 41 } as PedidoDaLoja);
+    render(
+      <Sacola
+        slug={SLUG}
+        cardapio={cardapio({
+          operacao: ENTREGA_E_RETIRADA,
+          enderecoDeRetirada: ENDERECO_DA_LOJA,
+        })}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('radio', { name: /Retirar na loja/ }));
+
+    expect(screen.getByText(/Rua Vereador Paulo José de Almeida, 50/)).toBeInTheDocument();
+    expect(screen.getByText('Retire no balcão com seu nome.')).toBeInTheDocument();
+    expect(screen.getByText('Pagar na retirada')).toBeInTheDocument();
+    expect(screen.getByText('sem taxa')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Rua')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Bairro')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('CEP')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Pedido mínimo de/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Seu nome')).toHaveValue('Ana');
+
+    fireEvent.change(screen.getByLabelText('Telefone'), { target: { value: '33999887766' } });
+    fireEvent.click(screen.getByRole('button', { name: /Fazer pedido/ }));
+
+    await waitFor(() =>
+      expect(mocks.checkout).toHaveBeenCalledWith(
+        SLUG,
+        'token-do-google',
+        expect.objectContaining({
+          modalidade: 'RETIRADA',
+          entrega: null,
+          cliente: { nome: 'Ana', telefone: '33999887766' },
+          totalVisto: 42,
+        }),
+      ),
+    );
+  });
+
+  it('escolher "Entrega" abre os campos de endereço e exige preenchimento', async () => {
+    window.localStorage.removeItem(`loja:${SLUG}:user_1:cliente`);
+    render(
+      <Sacola
+        slug={SLUG}
+        cardapio={cardapio({
+          operacao: { ...ENTREGA_E_RETIRADA, entrega: { ...OPERACAO.entrega, pedidoMinimo: null } },
+          enderecoDeRetirada: ENDERECO_DA_LOJA,
+        })}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('radio', { name: /Entrega/ }));
+
+    expect(await screen.findByRole('heading', { name: 'Endereço de entrega' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Rua')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Telefone'), { target: { value: '33999887766' } });
+    fireEvent.click(screen.getByRole('button', { name: /Fazer pedido/ }));
+
+    expect(await screen.findByText('Informe a rua.')).toBeInTheDocument();
+    expect(mocks.checkout).not.toHaveBeenCalled();
+  });
+
+  it('loja somente retirada seleciona RETIRADA automaticamente sem mostrar campos de endereço', async () => {
+    window.localStorage.removeItem(`loja:${SLUG}:user_1:cliente`);
+    mocks.checkout.mockResolvedValue({ numero: 42 } as PedidoDaLoja);
+    render(
+      <Sacola
+        slug={SLUG}
+        cardapio={cardapio({
+          operacao: {
+            ...ENTREGA_E_RETIRADA,
+            entrega: { ...OPERACAO.entrega, ativa: false },
+          },
+          enderecoDeRetirada: ENDERECO_DA_LOJA,
+        })}
+      />,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Retirada na loja' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Como você quer receber' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Rua')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Telefone'), { target: { value: '33999887766' } });
+    fireEvent.click(screen.getByRole('button', { name: /Fazer pedido/ }));
+
+    await waitFor(() =>
+      expect(mocks.checkout).toHaveBeenCalledWith(
+        SLUG,
+        'token-do-google',
+        expect.objectContaining({ modalidade: 'RETIRADA', entrega: null, totalVisto: 42 }),
+      ),
+    );
+  });
+
+  it('PorteiraDeLogin aceita motivo personalizado para retirada', async () => {
+    const { PorteiraDeLogin } = await import('@/components/loja-online/conta');
+    const { paletaDoTema } = await import('@/components/loja-online/paleta');
+    const aoIniciarLogin = vi.fn();
+    render(
+      <PorteiraDeLogin
+        paleta={paletaDoTema('CLARO')}
+        corDeAcao="#15803d"
+        textoDoBotao="Entrar e continuar"
+        resumo="Sua sacola tem 2 itens, R$ 42,00 para retirada na loja."
+        motivo="Entre com sua conta Google para confirmar e acompanhar seu pedido — sem precisar informar endereço."
+        aoIniciarLogin={aoIniciarLogin}
+      />,
+    );
+
+    expect(
+      screen.getByText(/sem precisar informar endereço\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/guarda seu endereço/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar e continuar' }));
+    expect(aoIniciarLogin).toHaveBeenCalledOnce();
+  });
+});

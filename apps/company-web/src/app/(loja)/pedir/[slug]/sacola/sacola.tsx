@@ -4,7 +4,7 @@ import { useMemo, useState, type CSSProperties } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ChevronLeft, Minus, Plus, Trash2 } from 'lucide-react';
+import { Bike, ChevronLeft, Minus, Plus, Store, Trash2 } from 'lucide-react';
 import { ApiError } from '@motoboycity/api-client';
 import type { CupomPublico } from '@motoboycity/types';
 import { emCentavos, emReais } from '@motoboycity/validation';
@@ -88,10 +88,20 @@ import { CURVA_FOLHA, DURACAO } from '@/components/loja-online/movimento';
  */
 
 type CampoDoCheckout =
-  'nome' | 'telefone' | 'cpf' | 'rua' | 'numero' | 'bairro' | 'cidade' | 'estado' | 'cep';
+  | 'modalidade'
+  | 'nome'
+  | 'telefone'
+  | 'cpf'
+  | 'rua'
+  | 'numero'
+  | 'bairro'
+  | 'cidade'
+  | 'estado'
+  | 'cep';
 
 /** A ordem em que os campos aparecem: o primeiro com erro é o que recebe o foco. */
 const ORDEM_DOS_CAMPOS: readonly CampoDoCheckout[] = [
+  'modalidade',
   'rua',
   'numero',
   'bairro',
@@ -102,6 +112,20 @@ const ORDEM_DOS_CAMPOS: readonly CampoDoCheckout[] = [
   'telefone',
   'cpf',
 ];
+
+const chaveDaModalidadeNoLogin = (slug: string) => `loja:${slug}:modalidade-login`;
+
+function lerModalidadeDoLogin(slug: string): Modalidade | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const chave = chaveDaModalidadeNoLogin(slug);
+    const salvo = window.sessionStorage.getItem(chave);
+    if (salvo !== null) window.sessionStorage.removeItem(chave);
+    return salvo === 'ENTREGA' || salvo === 'RETIRADA' ? salvo : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * O que o CLIENTE lê em cada forma de pagamento.
@@ -176,6 +200,19 @@ export function Sacola({ slug, cardapio }: { slug: string; cardapio: CardapioDaP
   const paleta = paletaDoTema(marca.tema);
   const hidratado = useHidratado();
   const conta = useConta();
+  // Guarda a escolha feita antes do login com Google (incluindo fallback por redirecionamento).
+  const [modalidadeEscolhida, setModalidadeEscolhida] = useState<Modalidade | null>(() =>
+    lerModalidadeDoLogin(slug),
+  );
+
+  function aoIniciarLogin() {
+    if (modalidadeEscolhida === null) return;
+    try {
+      window.sessionStorage.setItem(chaveDaModalidadeNoLogin(slug), modalidadeEscolhida);
+    } catch {
+      // Sem sessionStorage disponível: o cliente escolhe novamente ao voltar.
+    }
+  }
 
   if (!hidratado || !conta.carregada) {
     return <EsqueletoDoCheckout paleta={paleta} corDaMarca={marca.corDaMarca} />;
@@ -204,17 +241,36 @@ export function Sacola({ slug, cardapio }: { slug: string; cardapio: CardapioDaP
     );
   }
 
-  return <Conteudo slug={slug} cardapio={cardapio} usuarioId={conta.usuarioId} />;
+  return (
+    <Conteudo
+      key={conta.usuarioId ?? 'anon'}
+      slug={slug}
+      cardapio={cardapio}
+      usuarioId={conta.usuarioId}
+      nomeDaConta={conta.nome}
+      modalidadeEscolhida={modalidadeEscolhida}
+      aoMudarModalidade={setModalidadeEscolhida}
+      aoIniciarLogin={aoIniciarLogin}
+    />
+  );
 }
 
 function Conteudo({
   slug,
   cardapio,
   usuarioId,
+  nomeDaConta,
+  modalidadeEscolhida,
+  aoMudarModalidade,
+  aoIniciarLogin,
 }: {
   slug: string;
   cardapio: CardapioDaPagina;
   usuarioId: string | null;
+  nomeDaConta: string | null;
+  modalidadeEscolhida: Modalidade | null;
+  aoMudarModalidade: (modalidade: Modalidade) => void;
+  aoIniciarLogin: () => void;
 }) {
   const router = useRouter();
   const loja = LOJA_DE_EXEMPLO;
@@ -232,7 +288,7 @@ function Conteudo({
     [slug, usuarioId],
   );
 
-  const [nome, setNome] = useState(anterior?.nome ?? '');
+  const [nome, setNome] = useState(anterior?.nome || nomeDaConta || '');
   const [telefone, setTelefone] = useState(anterior?.telefone ?? '');
   // Sem endereço salvo, a cidade e a UF nascem as da loja: ela entrega por
   // bairro da própria lista, então é na cidade dela. Digitadas à mão, um erro ali
@@ -274,20 +330,24 @@ function Conteudo({
   const situacao = situacaoDaLoja(operacao.funcionamento, new Date(instante));
 
   /*
-   * Só o que a loja oferece. Se ela desligar a modalidade escolhida com a
-   * página aberta, a escolha cai para a que sobrou, em vez de mandar um pedido
-   * que a loja não aceita mais.
+   * Só o que a loja oferece. Quando oferece entrega e retirada, o cliente
+   * escolhe antes — sem pré-selecionar entrega nem abrir o formulário de
+   * endereço para quem quer retirar no local.
    */
   const modalidades = modalidadesAtivas(operacao);
-  const [modalidadeEscolhida, setModalidade] = useState<Modalidade>(modalidades[0] ?? 'ENTREGA');
-  const modalidade = modalidades.includes(modalidadeEscolhida)
-    ? modalidadeEscolhida
-    : (modalidades[0] ?? 'ENTREGA');
+  const modalidade: Modalidade | null =
+    modalidades.length === 1
+      ? (modalidades[0] ?? null)
+      : modalidadeEscolhida !== null && modalidades.includes(modalidadeEscolhida)
+        ? modalidadeEscolhida
+        : null;
   const retirar = modalidade === 'RETIRADA';
+  const entregar = modalidade === 'ENTREGA';
 
-  const dias = useMemo(
-    () => horariosDaModalidade(operacao, modalidade, new Date(instante)),
-    [operacao, modalidade, instante],
+  const dias =
+    modalidade === null ? [] : horariosDaModalidade(operacao, modalidade, new Date(instante));
+  const agendavelEmAlguma = modalidades.some(
+    (opcao) => horariosDaModalidade(operacao, opcao, new Date(instante)).length > 0,
   );
   const podeAgendar = dias.length > 0;
   const intervalo = operacao.agendamento.intervaloMin;
@@ -327,8 +387,9 @@ function Conteudo({
     : (operacao.retirada.endereco ?? loja.pontoDeColeta);
   const indisponivel =
     modalidades.length === 0 ||
-    (quando === 'AGORA' && !situacao.aberta) ||
-    (quando === 'AGENDAR' && horario === null);
+    (modalidade === null
+      ? !situacao.aberta && !agendavelEmAlguma
+      : (quando === 'AGORA' && !situacao.aberta) || (quando === 'AGENDAR' && horario === null));
 
   /*
    * O bairro vem de uma LISTA, e não de um campo livre.
@@ -350,8 +411,8 @@ function Conteudo({
   // contrário). Se a sacola de agora não o serve, o desconto é zero e a tela diz por quê.
   const doCupom = cupomNaSacola(sacola, cupom);
   const descontoDoCupom = doCupom.desconto;
-  // Retirada não tem entrega, logo não tem taxa: o cliente busca no balcão.
-  const taxa = retirar ? 0 : (bairroEscolhido?.taxa ?? 0);
+  // Retirada (e antes de escolher a modalidade) não soma taxa de entrega.
+  const taxa = entregar ? (bairroEscolhido?.taxa ?? 0) : 0;
   const total = emReais(emCentavos(subtotal) - emCentavos(descontoDoCupom) + emCentavos(taxa));
   const emDinheiro = pagamento === 'DINHEIRO';
   // "Online" aqui é o que passa pelo Asaas: pede CPF e leva à cobrança. O Pix
@@ -364,7 +425,7 @@ function Conteudo({
   // O mínimo conta só os itens: somar a entrega faria a taxa ajudar a atingir
   // o mínimo, que é o contrário do que o mínimo existe para proteger. E vale só
   // na entrega — na retirada não há taxa para proteger.
-  const minimo = pedidoMinimoDa(operacao, modalidade);
+  const minimo = modalidade ? pedidoMinimoDa(operacao, modalidade) : null;
   const faltaParaOMinimo = minimo !== null && subtotal < minimo ? minimo - subtotal : 0;
 
   /*
@@ -374,13 +435,14 @@ function Conteudo({
    * primeiro recebe o foco.
    */
   const erros: Partial<Record<CampoDoCheckout, string>> = {};
+  if (modalidade === null) erros.modalidade = 'Escolha se quer entrega ou retirada na loja.';
   if (nome.trim() === '') erros.nome = 'Informe seu nome.';
   if (telefone.replace(/\D/g, '').length < 10) erros.telefone = 'Informe o telefone com DDD.';
   if (pedeCpf && cpf.replace(/\D/g, '').length !== 11) {
     erros.cpf = 'Informe o CPF de quem paga o Pix.';
   }
-  // Na retirada o endereço não é pedido, então também não pode ser exigido.
-  if (!retirar) {
+  // Na retirada (e enquanto não escolher entrega) o endereço não é pedido nem exigido.
+  if (entregar) {
     if (entrega.rua.trim() === '') erros.rua = 'Informe a rua.';
     if (entrega.numero.trim() === '') erros.numero = 'Informe o número.';
     if (bairroEscolhido === null) erros.bairro = 'Escolha o bairro.';
@@ -457,11 +519,17 @@ function Conteudo({
   function confirmar() {
     if (usuarioId === null) return;
 
-    if (temErro) {
+    if (temErro || modalidade === null) {
       setTentou(true);
       setAviso(null);
       const primeiro = ORDEM_DOS_CAMPOS.find((campo) => erros[campo]);
-      const elemento = primeiro ? document.getElementById(primeiro) : null;
+      const elemento =
+        primeiro === 'modalidade'
+          ? (document.getElementById('recebimento-primeira') ??
+            document.getElementById('recebimento'))
+          : primeiro
+            ? document.getElementById(primeiro)
+            : null;
       elemento?.scrollIntoView?.({ block: 'center' });
       elemento?.focus({ preventScroll: true });
       return;
@@ -503,7 +571,7 @@ function Conteudo({
     const nota = observacao.trim() === '' ? null : observacao.trim();
 
     if (cardapio.operacao) {
-      void enviarPedido(usuarioId, janela, troco, nota);
+      void enviarPedido(usuarioId, modalidade, janela, troco, nota);
       return;
     }
 
@@ -571,6 +639,7 @@ function Conteudo({
    */
   async function enviarPedido(
     conta: string,
+    modalidadeAtual: Modalidade,
     janela: JanelaAgendada | null,
     troco: number | null,
     nota: string | null,
@@ -583,8 +652,9 @@ function Conteudo({
         setAviso('Sua sessão expirou. Entre de novo para pedir.');
         return;
       }
+      const retirarPedido = modalidadeAtual === 'RETIRADA';
       const pedido = await publicStoreOrdersApi.checkout(slug, token, {
-        modalidade,
+        modalidade: modalidadeAtual,
         itens: itens.map((item) => ({
           produtoId: item.produtoId,
           tamanhoId: item.tamanhoId ?? null,
@@ -594,7 +664,7 @@ function Conteudo({
         agendadoPara: janela?.inicio ?? null,
         cliente: { nome: nome.trim(), telefone: telefone.trim() },
         entrega:
-          retirar || !bairroEscolhido
+          retirarPedido || !bairroEscolhido
             ? null
             : {
                 rua: entrega.rua.trim(),
@@ -617,7 +687,7 @@ function Conteudo({
       guardarCliente(slug, conta, {
         nome: nome.trim(),
         telefone: telefone.trim(),
-        entrega: retirar ? null : entrega,
+        entrega: retirarPedido ? null : entrega,
       });
       guardarOsEnderecos(conta);
       setItens([]);
@@ -675,7 +745,90 @@ function Conteudo({
           </div>
         ) : (
           <>
-            <section>
+            {(modalidades.length > 1 || retirar) && (
+              <Secao
+                titulo={modalidades.length > 1 ? 'Como você quer receber' : 'Retirada na loja'}
+                paleta={paleta}
+                semBordaSuperior
+              >
+                {modalidades.length > 1 && (
+                  <Segmentado
+                    id="recebimento"
+                    nome="recebimento"
+                    rotulo="Como você quer receber"
+                    valor={modalidade}
+                    corDeDestaque={marca.corDeAcao}
+                    erro={erroDe('modalidade')}
+                    aoMudar={(valor) => {
+                      aoMudarModalidade(valor);
+                      setAviso(null);
+                    }}
+                    opcoes={[
+                      {
+                        valor: 'ENTREGA',
+                        titulo: 'Entrega',
+                        detalhe: 'Levamos até você.',
+                        icone: <Bike className="size-4 shrink-0" aria-hidden="true" />,
+                      },
+                      {
+                        valor: 'RETIRADA',
+                        titulo: 'Retirar na loja',
+                        detalhe: 'Sem taxa · sem endereço.',
+                        icone: <Store className="size-4 shrink-0" aria-hidden="true" />,
+                      },
+                    ]}
+                    paleta={paleta}
+                  />
+                )}
+
+                <AnimatePresence initial={false}>
+                  {retirar && (
+                    <m.div
+                      key="retire"
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: DURACAO.curta, ease: CURVA_FOLHA }}
+                      className="overflow-hidden"
+                    >
+                      <div className={`space-y-1 text-sm ${modalidades.length > 1 ? 'pt-4' : ''}`}>
+                        {enderecoDeRetirada ? (
+                          <p>
+                            Retire em{' '}
+                            <strong>
+                              {enderecoDeRetirada.rua}, {enderecoDeRetirada.numero}
+                              {enderecoDeRetirada.complemento &&
+                                ` — ${enderecoDeRetirada.complemento}`}
+                            </strong>
+                            <span className="block text-xs" style={{ color: paleta.suave }}>
+                              {[enderecoDeRetirada.bairro, enderecoDeRetirada.cidade]
+                                .filter(Boolean)
+                                .join(', ')}
+                              /{enderecoDeRetirada.estado}
+                            </span>
+                          </p>
+                        ) : (
+                          <p>Retire na loja.</p>
+                        )}
+                        {operacao.retirada.instrucoes && (
+                          <p className="text-xs">{operacao.retirada.instrucoes}</p>
+                        )}
+                        <p className="text-xs" style={{ color: paleta.suave }}>
+                          Sem endereço necessário — basta informar seus dados e o pagamento.
+                        </p>
+                      </div>
+                    </m.div>
+                  )}
+                </AnimatePresence>
+              </Secao>
+            )}
+
+            <section
+              className={modalidades.length > 1 || retirar ? 'border-t' : undefined}
+              style={
+                modalidades.length > 1 || retirar ? { borderColor: paleta.linha } : undefined
+              }
+            >
               {itens.map((item, indice) => (
                 <div
                   key={`${item.produtoId}-${indice}`}
@@ -800,10 +953,18 @@ function Conteudo({
                   <span>
                     {retirar
                       ? 'Retirada'
-                      : `Entrega${bairroEscolhido ? ` · ${bairroEscolhido.nome}` : ''}`}
+                      : entregar
+                        ? `Entrega${bairroEscolhido ? ` · ${bairroEscolhido.nome}` : ''}`
+                        : 'Entrega ou retirada'}
                   </span>
                   <span>
-                    {retirar ? 'sem taxa' : bairroEscolhido ? moeda(taxa) : 'escolha o bairro'}
+                    {retirar
+                      ? 'sem taxa'
+                      : entregar
+                        ? bairroEscolhido
+                          ? moeda(taxa)
+                          : 'escolha o bairro'
+                        : 'escolha acima'}
                   </span>
                 </div>
                 <div className="flex justify-between pt-1 text-base font-semibold">
@@ -821,223 +982,162 @@ function Conteudo({
                 paleta={paleta}
                 corDeAcao={marca.corDeAcao}
                 textoDoBotao="Entrar e continuar"
-                resumo={`Sua sacola tem ${itens.length} ${itens.length === 1 ? 'item' : 'itens'}, ${moeda(total)} com a entrega.`}
+                resumo={
+                  retirar
+                    ? `Sua sacola tem ${itens.length} ${itens.length === 1 ? 'item' : 'itens'}, ${moeda(total)} para retirada na loja.`
+                    : entregar
+                      ? `Sua sacola tem ${itens.length} ${itens.length === 1 ? 'item' : 'itens'}, ${moeda(total)}${bairroEscolhido ? ' com a entrega' : ' em itens'}.`
+                      : `Sua sacola tem ${itens.length} ${itens.length === 1 ? 'item' : 'itens'}, ${moeda(total)} em itens.`
+                }
+                motivo={
+                  retirar
+                    ? 'Entre com sua conta Google para confirmar e acompanhar seu pedido — sem precisar informar endereço.'
+                    : entregar
+                      ? 'Entre com sua conta Google: ela guarda seu endereço, para o próximo pedido ser só escolher e confirmar.'
+                      : 'Entre com sua conta Google para finalizar e acompanhar seu pedido.'
+                }
+                aoIniciarLogin={aoIniciarLogin}
               />
             ) : (
               <>
                 {/*
-                 * Receber: a escolha e, logo abaixo dela, o que essa escolha
-                 * pede — tocou em "retirar", o endereço recolhe ali mesmo. Os
-                 * valores ficam guardados no estado da página, então voltar
-                 * para entrega traz tudo de volta como estava.
+                 * O endereço só existe para entrega: na retirada (e antes da
+                 * escolha) os campos nem entram na tela. Os valores ficam no
+                 * estado da página, então voltar para entrega traz tudo de
+                 * volta como estava.
                  *
                  * Campos SEPARADOS, e não uma caixa de "endereço": é o formato
                  * que o cadastro de clientes do painel exige
                  * (`CompanyCustomerAddress`). Pedir tudo numa linha só deixaria
                  * a loja sem como salvar este cliente sem redigitar.
                  */}
-                <Secao
-                  titulo={
-                    modalidades.length > 1
-                      ? 'Como você quer receber'
-                      : retirar
-                        ? 'Retirada na loja'
-                        : 'Endereço de entrega'
-                  }
-                  paleta={paleta}
-                >
-                  {modalidades.length > 1 && (
-                    <Segmentado
-                      nome="recebimento"
-                      rotulo="Como você quer receber"
-                      valor={modalidade}
-                      aoMudar={setModalidade}
-                      opcoes={[
-                        { valor: 'ENTREGA', titulo: 'Entrega', detalhe: 'Levamos até você.' },
-                        {
-                          valor: 'RETIRADA',
-                          titulo: 'Retirar na loja',
-                          detalhe: 'Sem taxa de entrega.',
-                        },
-                      ]}
-                      paleta={paleta}
-                    />
-                  )}
-
-                  <AnimatePresence initial={false}>
-                    {retirar && (
-                      <m.div
-                        key="retire"
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: DURACAO.curta, ease: CURVA_FOLHA }}
-                        className="overflow-hidden"
-                      >
-                        <p className={`text-sm ${modalidades.length > 1 ? 'pt-4' : ''}`}>
-                          {enderecoDeRetirada ? (
-                            <>
-                              Retire em{' '}
-                              <strong>
-                                {enderecoDeRetirada.rua}, {enderecoDeRetirada.numero}
-                                {enderecoDeRetirada.complemento &&
-                                  ` — ${enderecoDeRetirada.complemento}`}
-                              </strong>
-                              <span className="block text-xs" style={{ color: paleta.suave }}>
-                                {[enderecoDeRetirada.bairro, enderecoDeRetirada.cidade]
-                                  .filter(Boolean)
-                                  .join(', ')}
-                                /{enderecoDeRetirada.estado}
-                              </span>
-                            </>
-                          ) : (
-                            'Retire na loja.'
-                          )}
-                          {operacao.retirada.instrucoes && (
-                            <span className="mt-1 block text-xs">
-                              {operacao.retirada.instrucoes}
-                            </span>
-                          )}
-                        </p>
-                      </m.div>
-                    )}
-
-                    {!retirar && (
-                      <m.div
-                        key="endereco"
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: DURACAO.curta, ease: CURVA_FOLHA }}
-                        className="overflow-hidden"
-                      >
-                        <div className={`space-y-4 ${modalidades.length > 1 ? 'pt-4' : ''}`}>
-                          {enderecos.length > 0 && (
-                            <EnderecosSalvos
-                              enderecos={enderecos}
-                              escolhido={escolhido}
-                              bairrosDaLoja={bairros.map((bairro) => bairro.nome)}
-                              aoEscolher={(id) => escolherEndereco(id)}
-                              aoEditar={() => setEditando(true)}
-                              aoApagar={apagarEndereco}
+                {entregar && (
+                  <Secao titulo="Endereço de entrega" paleta={paleta}>
+                    <div className="space-y-4">
+                      {enderecos.length > 0 && (
+                        <EnderecosSalvos
+                          enderecos={enderecos}
+                          escolhido={escolhido}
+                          bairrosDaLoja={bairros.map((bairro) => bairro.nome)}
+                          aoEscolher={(id) => escolherEndereco(id)}
+                          aoEditar={() => setEditando(true)}
+                          aoApagar={apagarEndereco}
+                          paleta={paleta}
+                        />
+                      )}
+                      {formularioAberto && (
+                        <div className="space-y-3">
+                          <Campo
+                            id="rua"
+                            rotulo="Rua"
+                            valor={entrega.rua}
+                            aoMudar={(v) => setEntrega((e) => ({ ...e, rua: v }))}
+                            paleta={paleta}
+                            erro={erroDe('rua')}
+                            autoComplete="address-line1"
+                          />
+                          <div className="grid grid-cols-2 gap-3">
+                            <Campo
+                              id="numero"
+                              rotulo="Número"
+                              valor={entrega.numero}
+                              aoMudar={(v) => setEntrega((e) => ({ ...e, numero: v }))}
                               paleta={paleta}
+                              erro={erroDe('numero')}
                             />
-                          )}
-                          {formularioAberto && (
-                            <div className="space-y-3">
-                              <Campo
-                                id="rua"
-                                rotulo="Rua"
-                                valor={entrega.rua}
-                                aoMudar={(v) => setEntrega((e) => ({ ...e, rua: v }))}
-                                paleta={paleta}
-                                erro={erroDe('rua')}
-                                autoComplete="address-line1"
-                              />
-                              <div className="grid grid-cols-2 gap-3">
-                                <Campo
-                                  id="numero"
-                                  rotulo="Número"
-                                  valor={entrega.numero}
-                                  aoMudar={(v) => setEntrega((e) => ({ ...e, numero: v }))}
-                                  paleta={paleta}
-                                  erro={erroDe('numero')}
-                                />
-                                <Campo
-                                  id="complemento"
-                                  rotulo="Complemento"
-                                  valor={entrega.complemento ?? ''}
-                                  aoMudar={(v) =>
-                                    setEntrega((e) => ({ ...e, complemento: v || null }))
-                                  }
-                                  paleta={paleta}
-                                  autoComplete="address-line2"
-                                />
-                              </div>
-                              {/* Lista, e não campo livre: o bairro define a taxa e
-                              delimita a área que a loja atende. */}
-                              <CampoDeLista
-                                id="bairro"
-                                rotulo="Bairro"
-                                valor={entrega.bairro}
-                                aoMudar={(v) => setEntrega((e) => ({ ...e, bairro: v }))}
-                                paleta={paleta}
-                                erro={erroDe('bairro')}
-                                dica={
-                                  bairros.length === 0
-                                    ? 'Esta loja ainda não cadastrou bairros de entrega.'
-                                    : 'Não achou o seu? A loja não entrega nele por enquanto.'
-                                }
-                              >
-                                <option value="">Escolha o bairro</option>
-                                {bairros.map((bairro) => (
-                                  <option key={bairro.id} value={bairro.nome}>
-                                    {bairro.nome} — {moeda(bairro.taxa)}
-                                  </option>
-                                ))}
-                              </CampoDeLista>
-                              <div className="grid grid-cols-[minmax(0,1fr)_4.5rem_7rem] gap-3">
-                                <Campo
-                                  id="cidade"
-                                  rotulo="Cidade"
-                                  valor={entrega.cidade}
-                                  aoMudar={(v) => setEntrega((e) => ({ ...e, cidade: v }))}
-                                  paleta={paleta}
-                                  erro={erroDe('cidade')}
-                                  autoComplete="address-level2"
-                                />
-                                <Campo
-                                  id="estado"
-                                  rotulo="UF"
-                                  valor={entrega.estado}
-                                  aoMudar={(v) =>
-                                    setEntrega((e) => ({
-                                      ...e,
-                                      estado: v.toUpperCase().slice(0, 2),
-                                    }))
-                                  }
-                                  paleta={paleta}
-                                  erro={erroDe('estado')}
-                                  autoComplete="address-level1"
-                                  maxLength={2}
-                                />
-                                <Campo
-                                  id="cep"
-                                  rotulo="CEP"
-                                  valor={entrega.cep}
-                                  aoMudar={(v) => setEntrega((e) => ({ ...e, cep: v }))}
-                                  paleta={paleta}
-                                  erro={erroDe('cep')}
-                                  inputMode="numeric"
-                                  autoComplete="postal-code"
-                                />
-                              </div>
-                              <Campo
-                                id="referencia"
-                                rotulo="Ponto de referência"
-                                valor={entrega.referencia ?? ''}
-                                aoMudar={(v) =>
-                                  setEntrega((e) => ({ ...e, referencia: v || null }))
-                                }
-                                paleta={paleta}
-                                dica="Portão, cor da casa, o que ajudar a achar."
-                              />
-                              <NomeDoEndereco
-                                novo={escolhido === null}
-                                apelido={apelido}
-                                aoMudarApelido={setApelido}
-                                salvar={salvarEndereco}
-                                aoMudarSalvar={setSalvarEndereco}
-                                quantosGuardados={enderecos.length}
-                                paleta={paleta}
-                              />
-                            </div>
-                          )}
+                            <Campo
+                              id="complemento"
+                              rotulo="Complemento"
+                              valor={entrega.complemento ?? ''}
+                              aoMudar={(v) =>
+                                setEntrega((e) => ({ ...e, complemento: v || null }))
+                              }
+                              paleta={paleta}
+                              autoComplete="address-line2"
+                            />
+                          </div>
+                          {/* Lista, e não campo livre: o bairro define a taxa e
+                          delimita a área que a loja atende. */}
+                          <CampoDeLista
+                            id="bairro"
+                            rotulo="Bairro"
+                            valor={entrega.bairro}
+                            aoMudar={(v) => setEntrega((e) => ({ ...e, bairro: v }))}
+                            paleta={paleta}
+                            erro={erroDe('bairro')}
+                            dica={
+                              bairros.length === 0
+                                ? 'Esta loja ainda não cadastrou bairros de entrega.'
+                                : 'Não achou o seu? A loja não entrega nele por enquanto.'
+                            }
+                          >
+                            <option value="">Escolha o bairro</option>
+                            {bairros.map((bairro) => (
+                              <option key={bairro.id} value={bairro.nome}>
+                                {bairro.nome} — {moeda(bairro.taxa)}
+                              </option>
+                            ))}
+                          </CampoDeLista>
+                          <div className="grid grid-cols-[minmax(0,1fr)_4.5rem_7rem] gap-3">
+                            <Campo
+                              id="cidade"
+                              rotulo="Cidade"
+                              valor={entrega.cidade}
+                              aoMudar={(v) => setEntrega((e) => ({ ...e, cidade: v }))}
+                              paleta={paleta}
+                              erro={erroDe('cidade')}
+                              autoComplete="address-level2"
+                            />
+                            <Campo
+                              id="estado"
+                              rotulo="UF"
+                              valor={entrega.estado}
+                              aoMudar={(v) =>
+                                setEntrega((e) => ({
+                                  ...e,
+                                  estado: v.toUpperCase().slice(0, 2),
+                                }))
+                              }
+                              paleta={paleta}
+                              erro={erroDe('estado')}
+                              autoComplete="address-level1"
+                              maxLength={2}
+                            />
+                            <Campo
+                              id="cep"
+                              rotulo="CEP"
+                              valor={entrega.cep}
+                              aoMudar={(v) => setEntrega((e) => ({ ...e, cep: v }))}
+                              paleta={paleta}
+                              erro={erroDe('cep')}
+                              inputMode="numeric"
+                              autoComplete="postal-code"
+                            />
+                          </div>
+                          <Campo
+                            id="referencia"
+                            rotulo="Ponto de referência"
+                            valor={entrega.referencia ?? ''}
+                            aoMudar={(v) =>
+                              setEntrega((e) => ({ ...e, referencia: v || null }))
+                            }
+                            paleta={paleta}
+                            dica="Portão, cor da casa, o que ajudar a achar."
+                          />
+                          <NomeDoEndereco
+                            novo={escolhido === null}
+                            apelido={apelido}
+                            aoMudarApelido={setApelido}
+                            salvar={salvarEndereco}
+                            aoMudarSalvar={setSalvarEndereco}
+                            quantosGuardados={enderecos.length}
+                            paleta={paleta}
+                          />
                         </div>
-                      </m.div>
-                    )}
-                  </AnimatePresence>
-                </Secao>
+                      )}
+                    </div>
+                  </Secao>
+                )}
 
                 {/* Quando: só aparece se der para agendar. Sem agendamento, o
                     pedido é para agora, e perguntar seria uma escolha falsa. */}
@@ -1168,15 +1268,17 @@ function Conteudo({
                       dica={
                         retirar
                           ? 'É por ele que a loja avisa se precisar falar com você.'
-                          : 'É por ele que o motoboy liga se não achar o endereço.'
+                          : entregar
+                            ? 'É por ele que o motoboy liga se não achar o endereço.'
+                            : 'É por ele que a loja fala com você sobre o pedido.'
                       }
                     />
                   </div>
                   {/* A loja pode guardar o cliente no cadastro dela (decisão 19
                       do plano): quem compra fica sabendo antes de mandar. */}
                   <p className="mt-4 text-xs text-pretty" style={{ color: paleta.suave }}>
-                    {retirar ? 'Nome e telefone vão' : 'Nome, telefone e endereço vão'} para a loja,
-                    que pode guardá‑los no cadastro de clientes dela.
+                    {entregar ? 'Nome, telefone e endereço vão' : 'Nome e telefone vão'} para a
+                    loja, que pode guardá‑los no cadastro de clientes dela.
                   </p>
                 </Secao>
 
@@ -1189,8 +1291,12 @@ function Conteudo({
                     // embaixo faria o cliente procurar o que não existe.
                     if (doGrupo.length === 0) return null;
                     const tituloDoGrupo =
-                      grupo === 'ENTREGA' && retirar
-                        ? 'Pagar na retirada'
+                      grupo === 'ENTREGA'
+                        ? retirar
+                          ? 'Pagar na retirada'
+                          : entregar
+                            ? GRUPOS_DE_PAGAMENTO[grupo].titulo
+                            : 'Pagar no recebimento'
                         : GRUPOS_DE_PAGAMENTO[grupo].titulo;
 
                     return (
@@ -1384,7 +1490,8 @@ function Conteudo({
                   ? 'Enviando...'
                   : modalidades.length === 0
                     ? 'A loja não está recebendo pedidos'
-                    : quando === 'AGORA' && !situacao.aberta
+                    : (modalidade !== null && quando === 'AGORA' && !situacao.aberta) ||
+                        (modalidade === null && !situacao.aberta && !agendavelEmAlguma)
                       ? situacao.texto
                       : pagaOnline
                         ? 'Ir para o pagamento'

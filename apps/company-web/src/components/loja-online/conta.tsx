@@ -165,11 +165,15 @@ export function PorteiraDeLogin({
   corDeAcao,
   textoDoBotao,
   resumo,
+  motivo,
+  aoIniciarLogin,
 }: {
   paleta: Paleta;
   corDeAcao: string;
   textoDoBotao: string;
   resumo: string;
+  motivo?: string;
+  aoIniciarLogin?: () => void;
 }) {
   const [aviso, setAviso] = useState<string | null>(null);
 
@@ -186,6 +190,7 @@ export function PorteiraDeLogin({
 
   async function entrar() {
     setAviso(null);
+    aoIniciarLogin?.();
     const resultado = await entrarComGoogle();
     if (resultado === 'FALHOU') {
       setAviso('Não deu para entrar com o Google agora. Tente de novo em instantes.');
@@ -196,8 +201,9 @@ export function PorteiraDeLogin({
     <div className="space-y-3 px-4 py-6">
       <p className="text-base font-semibold">Entre para finalizar</p>
       <p className="text-sm" style={{ color: paleta.suave }}>
-        {resumo} Entre com sua conta Google: ela guarda seu endereço, para o próximo pedido ser só
-        escolher e confirmar.
+        {resumo}{' '}
+        {motivo ??
+          'Entre com sua conta Google: ela guarda seu endereço, para o próximo pedido ser só escolher e confirmar.'}
       </p>
 
       <button
