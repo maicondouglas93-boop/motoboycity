@@ -61,7 +61,10 @@ export function buildOrderReceiptHtml(
     order.pagamento === 'CREDITO_ONLINE' ||
     order.pagamento === 'DEBITO_ONLINE';
   const pixDireto = order.pixDireto ?? null;
-  const troco = order.trocoPara === null ? 0 : Math.round((order.trocoPara - order.total) * 100) / 100;
+  const troco =
+    order.trocoPara === null ? 0 : Math.round((order.trocoPara - order.total) * 100) / 100;
+  const precisaTroco = !pagoOnline && !pixDireto && order.trocoPara !== null && troco > 0;
+  const modalidadeCurta = order.modalidade === 'RETIRADA' ? 'RETIRADA' : 'DELIVERY';
 
   const itensHtml = order.itens
     .map((item) => {
@@ -93,25 +96,45 @@ export function buildOrderReceiptHtml(
         : '';
 
       const obsHtml = item.observacao?.trim()
-        ? `<div class="grupo"><strong>Obs.:</strong> ${escapeHtml(item.observacao.trim())}</div>`
+        ? `<div class="obs-item"><strong>Obs.:</strong> ${escapeHtml(item.observacao.trim())}</div>`
         : '';
+
+      const unitarioHtml =
+        item.quantidade > 1 ? `<span class="unitario">${escapeHtml(moeda(item.unitario))} un</span>` : '';
 
       return `<div class="item">
         <div class="row"><strong>${item.quantidade}× ${escapeHtml(item.nome)}${
           item.tamanho ? ` — ${escapeHtml(item.tamanho)}` : ''
-        }</strong><span>${escapeHtml(moeda(item.total))}</span></div>
+        }</strong>${unitarioHtml}</div>
         ${promoHtml}${comboHtml}${gruposHtml}${obsHtml}
+        <div class="row subtotal-item"><span>Subtotal do item</span><span>${escapeHtml(moeda(item.total))}</span></div>
       </div>`;
     })
     .join('');
 
-  const destaque = pixDireto
-    ? pixDireto.situacao === 'CONFIRMADO'
-      ? 'PIX CONFIRMADO — NÃO COBRAR'
-      : 'PIX A CONFERIR (WHATSAPP) — NÃO COBRAR NA ENTREGA'
-    : pagoOnline
-      ? 'JÁ PAGO — NÃO COBRAR'
-      : `COBRAR ${moeda(order.total)} NA ${order.modalidade === 'ENTREGA' ? 'ENTREGA' : 'RETIRADA'}`;
+  const acaoPagamentoHtml = precisaTroco
+    ? `<div class="box">
+        <div class="box-title">ATENÇÃO: ENVIAR TROCO</div>
+        <div class="box-big">LEVAR TROCO: ${escapeHtml(moeda(troco))}</div>
+        <div>RECEBER DO CLIENTE: ${escapeHtml(moeda(order.trocoPara as number))}</div>
+        <div class="box-note">(Total do pedido: ${escapeHtml(moeda(order.total))})</div>
+      </div>`
+    : `<div class="box">
+        <div class="box-big">${escapeHtml(
+          pixDireto
+            ? pixDireto.situacao === 'CONFIRMADO'
+              ? 'PIX CONFIRMADO — NÃO COBRAR'
+              : 'PIX A CONFERIR (WHATSAPP) — NÃO COBRAR NA ENTREGA'
+            : pagoOnline
+              ? 'JÁ PAGO — NÃO COBRAR'
+              : `COBRAR ${moeda(order.total)} NA ${order.modalidade === 'ENTREGA' ? 'ENTREGA' : 'RETIRADA'}`,
+        )}</div>
+        ${
+          !pagoOnline && !pixDireto && order.trocoPara !== null && troco <= 0
+            ? '<div class="box-note">Sem troco (valor exato)</div>'
+            : ''
+        }
+      </div>`;
 
   return `<!doctype html>
 <html lang="pt-BR">
@@ -121,21 +144,31 @@ export function buildOrderReceiptHtml(
   @page { size: 80mm auto; margin: 2mm; }
   body { width: 72mm; margin: 0; font-family: Arial, Helvetica, sans-serif; font-size: 11px; color: #000; }
   .center { text-align: center; }
-  h1 { font-size: 18px; margin: 4px 0; }
-  h2 { font-size: 11px; margin: 8px 0 4px; border-top: 1px dashed #000; padding-top: 4px; }
+  .aviso { font-size: 9px; font-weight: bold; letter-spacing: 0.04em; margin-bottom: 2px; }
+  h1 { font-size: 15px; margin: 3px 0; }
+  h2 { font-size: 11px; margin: 8px 0 4px; border-top: 1px solid #000; padding-top: 4px; }
   .row { display: flex; justify-content: space-between; gap: 6px; }
-  .item { margin-bottom: 5px; }
+  .cliente { border-top: 1px solid #000; margin-top: 6px; padding-top: 4px; font-size: 11px; }
+  .item { margin: 0; }
+  .item + .item { margin-top: 7px; padding-top: 7px; border-top: 1px dashed #000; }
+  .unitario { font-size: 10px; white-space: nowrap; }
   .grupo { font-size: 10px; margin-left: 8px; }
+  .obs-item { font-size: 10px; margin-left: 8px; margin-top: 2px; font-weight: bold; }
+  .subtotal-item { font-size: 10px; margin-left: 8px; margin-top: 3px; font-weight: bold; }
   .adicional { font-size: 10px; margin-left: 8px; border: 1px solid #000; padding: 2px 4px; margin-top: 2px; font-weight: bold; }
-  .box { border: 1.5px solid #000; padding: 4px; text-align: center; font-weight: bold; margin-top: 6px; }
+  .box { border: 1.5px solid #000; padding: 5px; text-align: center; font-weight: bold; margin-top: 6px; }
+  .box-title { font-size: 11px; }
+  .box-big { font-size: 13px; margin: 2px 0; }
+  .box-note { font-size: 10px; font-weight: normal; margin-top: 2px; }
   .total { font-size: 14px; font-weight: bold; margin-top: 4px; }
   footer { border-top: 1px dashed #000; margin-top: 8px; padding-top: 4px; text-align: center; font-size: 9px; }
 </style>
 </head>
 <body>
   <div class="center">
-    <div><strong>${escapeHtml(storeName)}</strong></div>
-    <h1>PEDIDO #${order.numero}</h1>
+    <div class="aviso">ESTE NÃO É UM CUPOM FISCAL</div>
+    <h1>PEDIDO #${order.numero} — ${escapeHtml(dataHoraFmt.format(new Date(feitaEm)))}</h1>
+    <div><strong>${escapeHtml(storeName)} (${modalidadeCurta})</strong></div>
     <div>${escapeHtml(
       order.modalidade === 'RETIRADA'
         ? 'Retirada na loja'
@@ -143,17 +176,18 @@ export function buildOrderReceiptHtml(
           ? 'Entrega · entregador da loja'
           : 'Entrega · motoboy do MOTOboyCity',
     )}</div>
-    <div>${escapeHtml(dataHoraFmt.format(new Date(feitaEm)))} (Brasília)</div>
+  </div>
+  <div class="cliente">
+    <div><strong>Cliente:</strong> ${escapeHtml(order.cliente.nome)}</div>
+    <div><strong>Tel:</strong> ${escapeHtml(order.cliente.telefone)}</div>
   </div>
   <h2>ITENS</h2>
   ${itensHtml}
   ${
     order.observacao?.trim()
-      ? `<h2>OBSERVAÇÃO DO CLIENTE</h2><div><strong>${escapeHtml(order.observacao.trim())}</strong></div>`
+      ? `<h2>OBSERVAÇÃO DO PEDIDO</h2><div><strong>${escapeHtml(order.observacao.trim())}</strong></div>`
       : ''
   }
-  <h2>CLIENTE</h2>
-  <div>${escapeHtml(order.cliente.nome)} · ${escapeHtml(order.cliente.telefone)}</div>
   ${
     order.entrega
       ? `<h2>ENDEREÇO DE ENTREGA</h2>
@@ -163,11 +197,12 @@ export function buildOrderReceiptHtml(
          <div>${escapeHtml(order.entrega.bairro)} — ${escapeHtml(order.entrega.cidade)}/${escapeHtml(
            order.entrega.estado,
          )}</div>
-         ${order.entrega.referencia ? `<div><strong>Ref.:</strong> ${escapeHtml(order.entrega.referencia)}</div>` : ''}`
+         ${order.entrega.cep ? `<div>CEP ${escapeHtml(order.entrega.cep)}</div>` : ''}
+         ${order.entrega.referencia ? `<div><strong>Referência:</strong> ${escapeHtml(order.entrega.referencia)}</div>` : ''}`
       : ''
   }
   <h2>PAGAMENTO</h2>
-  <div class="row"><span>Itens</span><span>${escapeHtml(moeda(somaDosItens))}</span></div>
+  <div class="row"><span>Subtotal</span><span>${escapeHtml(moeda(somaDosItens))}</span></div>
   ${
     cupom
       ? `<div class="row"><span>Cupom ${escapeHtml(cupom.codigo)}</span><span>− ${escapeHtml(
@@ -177,18 +212,11 @@ export function buildOrderReceiptHtml(
   }
   ${taxa > 0 ? `<div class="row"><span>Taxa de entrega</span><span>${escapeHtml(moeda(taxa))}</span></div>` : ''}
   <div class="row total"><span>TOTAL</span><span>${escapeHtml(moeda(order.total))}</span></div>
-  <div>${escapeHtml(PAYMENT_LABELS[order.pagamento] ?? order.pagamento)}</div>
-  <div class="box">${escapeHtml(destaque)}</div>
-  ${
-    order.trocoPara !== null
-      ? `<div class="box">TROCO PARA ${escapeHtml(moeda(order.trocoPara))}${
-          troco > 0 ? ` — LEVAR ${escapeHtml(moeda(troco))}` : ''
-        }</div>`
-      : ''
-  }
+  <div><strong>Pagamento:</strong> ${escapeHtml(PAYMENT_LABELS[order.pagamento] ?? order.pagamento)}</div>
+  ${acaoPagamentoHtml}
   <footer>
     <div>IMPRESSO EM: ${escapeHtml(dataHoraFmt.format(new Date(impressoEmIso)))} (Brasília)</div>
-    <div>Pedido da loja online · Não é documento fiscal</div>
+    <div>MOTOboyCity · Pedido da loja online</div>
   </footer>
 </body>
 </html>`;

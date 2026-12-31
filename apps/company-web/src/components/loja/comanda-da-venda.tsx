@@ -75,16 +75,23 @@ export function ComandaDaVenda({
   // O mesmo critério da tela de Vendas: na integração, a forma de pagamento
   // chega como código, e não como texto.
   const pagoOnline = venda.pagamento.toLowerCase().includes('online');
-  const troco = venda.trocoPara === null ? 0 : venda.trocoPara - venda.total;
+  const troco =
+    venda.trocoPara === null ? 0 : Math.round((venda.trocoPara - venda.total) * 100) / 100;
   const pixDireto = venda.pixDireto ?? null;
+  const precisaTroco = !pagoOnline && !pixDireto && venda.trocoPara !== null && troco > 0;
+  const modalidadeCurta = venda.modalidade === 'RETIRADA' ? 'RETIRADA' : 'DELIVERY';
 
   return (
     <article className={recibo['receipt']} aria-label={`Comanda do pedido #${venda.numero}`}>
       <header className={recibo['heading']}>
-        <p className={recibo['store']}>{loja}</p>
-        <h1>PEDIDO #{venda.numero}</h1>
+        <p className={estilos['avisoTopo']}>ESTE NÃO É UM CUPOM FISCAL</p>
+        <h1>
+          PEDIDO #{venda.numero} — {dataHora.format(new Date(feitaEm))}
+        </h1>
+        <p className={recibo['store']}>
+          {loja} ({modalidadeCurta})
+        </p>
         <p>{comoChega(venda)}</p>
-        <p>{dataHora.format(new Date(feitaEm))} (Brasília)</p>
         <p>
           <strong>{etapaParaALoja(venda.etapa, venda.modalidade)}</strong>
         </p>
@@ -98,80 +105,96 @@ export function ComandaDaVenda({
       )}
 
       <section className={recibo['section']}>
+        <p className={estilos['clienteLinha']}>
+          <strong>Cliente:</strong> {venda.cliente}
+        </p>
+        <p className={estilos['clienteLinha']}>
+          <strong>Tel:</strong> {venda.telefone}
+        </p>
+      </section>
+
+      <section className={recibo['section']}>
         <h2>ITENS</h2>
         <ul className={estilos['itens']}>
-          {venda.itens.map((item, indice) => (
-            <li key={`${indice}-${item.nome}`}>
-              <p className={estilos['linha']}>
-                <span>
-                  <strong>{item.quantidade}×</strong> {item.nome}
-                  {item.tamanho && ` — ${item.tamanho}`}
-                </span>
-                <span>{moeda(item.total)}</span>
-              </p>
-              {item.promocao && (
-                <p className={estilos['escolhas']}>
-                  PROMOÇÃO {item.promocao.rotulo} (− {moeda(item.promocao.desconto)})
+          {venda.itens.map((item, indice) => {
+            const mostrarUnitario = item.quantidade > 1 && !item.promocao;
+            const unitario = mostrarUnitario
+              ? Math.round((item.total / item.quantidade) * 100) / 100
+              : null;
+
+            return (
+              <li key={`${indice}-${item.nome}`}>
+                <p className={estilos['linha']}>
+                  <span>
+                    <strong>{item.quantidade}×</strong> <strong>{item.nome}</strong>
+                    {item.tamanho && ` — ${item.tamanho}`}
+                  </span>
+                  {unitario !== null && (
+                    <span className={estilos['unitario']}>{moeda(unitario)} un</span>
+                  )}
                 </p>
-              )}
-              {item.combo && item.combo.length > 0 && (
-                <div className={estilos['grupo']}>
-                  <p className={estilos['grupoNome']}>
-                    {item.quantidade > 1 ? 'Cada combo leva:' : 'Combo leva:'}
+                {item.promocao && (
+                  <p className={estilos['escolhas']}>
+                    PROMOÇÃO {item.promocao.rotulo} (− {moeda(item.promocao.desconto)})
                   </p>
-                  <ul className={estilos['opcoes']}>
-                    {item.combo.map((componente, posicao) => (
-                      <li key={`${posicao}-${componente.nome}`}>
-                        {componente.quantidade}× {componente.nome}
-                        {componente.tamanho && ` — ${componente.tamanho}`}
-                      </li>
+                )}
+                {item.combo && item.combo.length > 0 && (
+                  <div className={estilos['grupo']}>
+                    <p className={estilos['grupoNome']}>
+                      {item.quantidade > 1 ? 'Cada combo leva:' : 'Combo leva:'}
+                    </p>
+                    <ul className={estilos['opcoes']}>
+                      {item.combo.map((componente, posicao) => (
+                        <li key={`${posicao}-${componente.nome}`}>
+                          {componente.quantidade}× {componente.nome}
+                          {componente.tamanho && ` — ${componente.tamanho}`}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {item.grupos && item.grupos.length > 0 ? (
+                  <div className={estilos['grupos']}>
+                    {item.grupos.map(({ grupo, opcoes }) => (
+                      <div
+                        key={grupo}
+                        className={estilos[ehAdicional(grupo) ? 'adicionais' : 'grupo']}
+                      >
+                        <p className={estilos['grupoNome']}>{grupo}:</p>
+                        <ul className={estilos['opcoes']}>
+                          {opcoes.map((opcao) => (
+                            <li key={opcao}>{opcao}</li>
+                          ))}
+                        </ul>
+                      </div>
                     ))}
-                  </ul>
-                </div>
-              )}
-              {item.grupos && item.grupos.length > 0 ? (
-                <div className={estilos['grupos']}>
-                  {item.grupos.map(({ grupo, opcoes }) => (
-                    <div
-                      key={grupo}
-                      className={estilos[ehAdicional(grupo) ? 'adicionais' : 'grupo']}
-                    >
-                      <p className={estilos['grupoNome']}>{grupo}:</p>
-                      <ul className={estilos['opcoes']}>
-                        {opcoes.map((opcao) => (
-                          <li key={opcao}>{opcao}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                item.escolhas.length > 0 && (
-                  <p className={estilos['escolhas']}>{item.escolhas.join(' · ')}</p>
-                )
-              )}
-              {item.observacao?.trim() && (
-                <p className={estilos['escolhas']}>
-                  <strong>Obs.:</strong> {item.observacao.trim()}
+                  </div>
+                ) : (
+                  item.escolhas.length > 0 && (
+                    <p className={estilos['escolhas']}>{item.escolhas.join(' · ')}</p>
+                  )
+                )}
+                {item.observacao?.trim() && (
+                  <p className={estilos['obsItem']}>
+                    <strong>Obs.:</strong> {item.observacao.trim()}
+                  </p>
+                )}
+                <p className={`${estilos['linha']} ${estilos['subtotalItem']}`}>
+                  <span>Subtotal do item</span>
+                  <span>{moeda(item.total)}</span>
                 </p>
-              )}
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       </section>
 
       {venda.observacao?.trim() && (
         <section className={recibo['section']}>
-          <h2>OBSERVAÇÃO DO CLIENTE</h2>
+          <h2>OBSERVAÇÃO DO PEDIDO</h2>
           <p className={recibo['notes']}>{venda.observacao}</p>
         </section>
       )}
-
-      <section className={recibo['section']}>
-        <h2>CLIENTE</h2>
-        <p>{venda.cliente}</p>
-        <p>{venda.telefone}</p>
-      </section>
 
       {venda.entrega && (
         <section className={recibo['section']}>
@@ -195,7 +218,7 @@ export function ComandaDaVenda({
       <section className={recibo['section']}>
         <h2>PAGAMENTO</h2>
         <p className={estilos['linha']}>
-          <span>Itens</span>
+          <span>Subtotal</span>
           <span>{moeda(somaDosItens)}</span>
         </p>
         {cupom && (
@@ -214,29 +237,40 @@ export function ComandaDaVenda({
           <span>TOTAL</span>
           <span>{moeda(venda.total)}</span>
         </p>
-        <p>{venda.pagamento}</p>
-        {/* O que quem entrega faz com o dinheiro: nada, ou cobrar — e com
-            quanto de troco no bolso. */}
-        <p className={estilos['destaque']}>
-          {pixDireto
-            ? pixDireto.situacao === 'CONFIRMADO'
-              ? 'PIX CONFIRMADO — NÃO COBRAR'
-              : 'PIX A CONFERIR (COMPROVANTE NO WHATSAPP) — NÃO COBRAR NA ENTREGA'
-            : pagoOnline
-              ? 'JÁ PAGO — NÃO COBRAR'
-              : `COBRAR ${moeda(venda.total)} NA ${venda.modalidade === 'ENTREGA' ? 'ENTREGA' : 'RETIRADA'}`}
+        <p className={estilos['pagamentoLinha']}>
+          <strong>Pagamento:</strong> {venda.pagamento}
         </p>
-        {venda.trocoPara !== null && (
-          <p className={estilos['destaque']}>
-            TROCO PARA {moeda(venda.trocoPara)}
-            {troco > 0 && ` — levar ${moeda(troco)}`}
-          </p>
+
+        {precisaTroco ? (
+          <div className={estilos['caixaAcao']}>
+            <p className={estilos['caixaTitulo']}>ATENÇÃO: ENVIAR TROCO</p>
+            <p className={estilos['caixaDestaque']}>LEVAR TROCO: {moeda(troco)}</p>
+            <p className={estilos['caixaLinha']}>
+              RECEBER DO CLIENTE: {moeda(venda.trocoPara as number)}
+            </p>
+            <p className={estilos['caixaNota']}>(Total do pedido: {moeda(venda.total)})</p>
+          </div>
+        ) : (
+          <div className={estilos['caixaAcao']}>
+            <p className={estilos['caixaDestaque']}>
+              {pixDireto
+                ? pixDireto.situacao === 'CONFIRMADO'
+                  ? 'PIX CONFIRMADO — NÃO COBRAR'
+                  : 'PIX A CONFERIR (COMPROVANTE NO WHATSAPP) — NÃO COBRAR NA ENTREGA'
+                : pagoOnline
+                  ? 'JÁ PAGO — NÃO COBRAR'
+                  : `COBRAR ${moeda(venda.total)} NA ${venda.modalidade === 'ENTREGA' ? 'ENTREGA' : 'RETIRADA'}`}
+            </p>
+            {!pagoOnline && !pixDireto && venda.trocoPara !== null && troco <= 0 && (
+              <p className={estilos['caixaNota']}>Sem troco (valor exato)</p>
+            )}
+          </div>
         )}
       </section>
 
       <footer className={recibo['footer']}>
         <p>IMPRESSO EM: {dataHora.format(new Date(impressoEm))} (Brasília)</p>
-        <p>Pedido da loja online · Não é documento fiscal</p>
+        <p>MOTOboyCity · Pedido da loja online</p>
       </footer>
     </article>
   );

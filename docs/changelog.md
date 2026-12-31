@@ -18552,3 +18552,15 @@ Nenhuma alteração em produção, deploy, migration, commit ou push realizada n
   - Exibição de `item.observacao` em `/loja/vendas`, na comanda 80 mm (`ComandaDaVenda`) e suporte nativo em `escpos-builder.ts` / `html-receipt.ts` para futuras releases.
 - **Status:** publicada na `main`.
 - **Validações na base limpa da `main` (`38efe41`):** `pnpm typecheck` (8/8), `pnpm lint` (8/8, 0 erros), `git diff --check`, API Jest (`store-checkout`, `store-orders`, `store-printing`: 6/6 suítes, 173/173), `nest build`, `company-web` Vitest (74/74 arquivos, 693/693), `next build` (45/45 rotas), testes `desktop/print-agent` (9/9) e checagem TypeScript dos 3 arquivos alterados do agente (`exit 0`) aprovados.
+
+
+## 2026-12-31 — Novo layout da comanda 80 mm (cliente no topo, itens separados e troco sem ambiguidade)
+
+- **Decisão:** melhorar a leitura visual da comanda 80 mm nos três formatos (`ComandaDaVenda` no navegador, `escpos-builder.ts` ESC/POS e `html-receipt.ts` fallback driver Windows) seguindo o cupom de referência da loja.
+- **Mudanças:**
+  - Cabeçalho com `ESTE NÃO É UM CUPOM FISCAL`, pedido + data/hora e loja com `(DELIVERY)` / `(RETIRADA)`.
+  - **Cliente e telefone no topo** (antes dos itens); **endereço de entrega e pagamento embaixo** (após os itens).
+  - **Itens separados visualmente** (tracejado + espaçamento entre itens), valor unitário quando `qtd > 1`, `Obs.:` destacada e `Subtotal do item` ao final de cada bloco.
+  - **Pagamento em dinheiro com troco sem ambiguidade:** deixa de exibir `"COBRAR R$ <total> NA ENTREGA"` quando há troco, destacando `ATENÇÃO: ENVIAR TROCO`, `LEVAR TROCO: R$ <troco>`, `RECEBER DO CLIENTE: R$ <trocoPara>` e `(Total do pedido: R$ <total>)`.
+  - Versão do agente desktop atualizada para `1.2.0` (`desktop/print-agent/package.json` e `LATEST_PRINT_AGENT_VERSION` na API), mantendo `MIN_DOCUMENT_PRINT_AGENT_VERSION = '1.1.0'` para compatibilidade com lojas já instaladas.
+- **Status:** publicada na `main` com o instalador Windows `MOTOboyCity Impressão v1.2.0`.

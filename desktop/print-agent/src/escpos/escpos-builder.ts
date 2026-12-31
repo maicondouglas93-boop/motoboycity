@@ -332,19 +332,23 @@ function writeSingleCopy(
     order.pagamento === 'CREDITO_ONLINE' ||
     order.pagamento === 'DEBITO_ONLINE';
   const pixDireto = order.pixDireto ?? null;
-  const troco = order.trocoPara === null ? 0 : Math.round((order.trocoPara - order.total) * 100) / 100;
+  const troco =
+    order.trocoPara === null ? 0 : Math.round((order.trocoPara - order.total) * 100) / 100;
+  const precisaTroco = !pagoOnline && !pixDireto && order.trocoPara !== null && troco > 0;
+  const modalidadeCurta = order.modalidade === 'RETIRADA' ? 'RETIRADA' : 'DELIVERY';
 
   w.init();
 
   // Cabeçalho
   w.align('center');
+  w.line('ESTE NAO E UM CUPOM FISCAL');
   if (totalCopies > 1) {
     w.bold(true).line(`*** VIA ${copyIndex} DE ${totalCopies} ***`).bold(false);
   }
-  w.bold(true).wrapped(storeName.toUpperCase()).bold(false);
   w.size('double').bold(true).line(`PEDIDO #${order.numero}`).bold(false).size('normal');
+  w.line(`${formatDateTime(feitaEm)} (Brasilia)`);
+  w.bold(true).wrapped(`${storeName} (${modalidadeCurta})`).bold(false);
   w.line(comoChega(order));
-  w.line(`${formatDateTime(feitaEm)} (Brasília)`);
   w.bold(true).line(etapaRotulo(order.etapa, order.modalidade).toUpperCase()).bold(false);
 
   if (order.janela) {
@@ -354,15 +358,30 @@ function writeSingleCopy(
       .bold(false);
   }
 
-  // Itens
+  // Cliente no topo (logo abaixo do cabeçalho, antes dos itens)
   w.align('left');
+  w.rule('=');
+  w.bold(true).wrapped(`Cliente: ${order.cliente.nome}`).bold(false);
+  w.bold(true).line(`Tel: ${order.cliente.telefone}`).bold(false);
+
+  // Itens bem separados visualmente
   w.rule('=');
   w.bold(true).line('ITENS').bold(false);
   w.rule('-');
 
-  for (const item of order.itens) {
+  order.itens.forEach((item, index) => {
+    if (index > 0) {
+      w.line('');
+      w.rule('-');
+      w.line('');
+    }
+
     const titulo = `${item.quantidade}x ${item.nome}${item.tamanho ? ` - ${item.tamanho}` : ''}`;
-    w.bold(true).columns(titulo, moeda(item.total)).bold(false);
+    if (item.quantidade > 1) {
+      w.bold(true).columns(titulo, `${moeda(item.unitario)} un`).bold(false);
+    } else {
+      w.bold(true).wrapped(titulo).bold(false);
+    }
 
     if (item.promocao) {
       w.wrapped(`PROMOCAO ${item.promocao.rotulo} (- ${moeda(item.promocao.desconto)})`, COLS, '  ');
@@ -398,24 +417,20 @@ function writeSingleCopy(
     if (item.observacao && item.observacao.trim()) {
       w.bold(true).wrapped(`OBS: ${item.observacao.trim()}`, COLS, '  ').bold(false);
     }
-  }
 
-  // Observação do cliente
+    w.columns('  Subtotal do item', moeda(item.total));
+  });
+
+  // Observação geral do pedido
   if (order.observacao && order.observacao.trim()) {
     w.rule('-');
-    w.bold(true).line('OBSERVACAO DO CLIENTE');
+    w.bold(true).line('OBSERVACAO DO PEDIDO');
     w.wrapped(order.observacao.trim()).bold(false);
   }
 
-  // Cliente
-  w.rule('-');
-  w.bold(true).line('CLIENTE').bold(false);
-  w.wrapped(order.cliente.nome);
-  w.line(`Tel: ${order.cliente.telefone}`);
-
-  // Endereço
+  // Endereço embaixo (após os itens, antes do pagamento)
   if (order.entrega) {
-    w.rule('-');
+    w.rule('=');
     w.bold(true).line('ENDERECO DE ENTREGA').bold(false);
     const linha1 = `${order.entrega.rua}, ${order.entrega.numero}${
       order.entrega.complemento ? ` - ${order.entrega.complemento}` : ''
@@ -430,10 +445,10 @@ function writeSingleCopy(
     }
   }
 
-  // Pagamento
-  w.rule('-');
+  // Pagamento embaixo
+  w.rule('=');
   w.bold(true).line('PAGAMENTO').bold(false);
-  w.columns('Itens', moeda(somaDosItens));
+  w.columns('Subtotal', moeda(somaDosItens));
   if (cupom) {
     w.columns(`Cupom ${cupom.codigo}`, `- ${moeda(cupom.desconto)}`);
   }
@@ -441,32 +456,36 @@ function writeSingleCopy(
     w.columns('Taxa de entrega', moeda(taxa));
   }
   w.size('tall').bold(true).columns('TOTAL', moeda(order.total)).bold(false).size('normal');
-  w.line(`Forma: ${PAYMENT_LABELS[order.pagamento] ?? order.pagamento}`);
-
-  const destaquePagamento = pixDireto
-    ? pixDireto.situacao === 'CONFIRMADO'
-      ? 'PIX CONFIRMADO - NAO COBRAR'
-      : 'PIX A CONFERIR (WHATSAPP) - NAO COBRAR NA ENTREGA'
-    : pagoOnline
-      ? 'JA PAGO - NAO COBRAR'
-      : `COBRAR ${moeda(order.total)} NA ${order.modalidade === 'ENTREGA' ? 'ENTREGA' : 'RETIRADA'}`;
+  w.line(`Pagamento: ${PAYMENT_LABELS[order.pagamento] ?? order.pagamento}`);
 
   w.rule('=');
-  w.align('center').bold(true).wrapped(destaquePagamento).bold(false);
-
-  if (order.trocoPara !== null) {
-    const linhaTroco =
-      troco > 0
-        ? `TROCO PARA ${moeda(order.trocoPara)} - LEVAR ${moeda(troco)}`
-        : `TROCO PARA ${moeda(order.trocoPara)}`;
-    w.bold(true).wrapped(linhaTroco).bold(false);
+  w.align('center');
+  if (precisaTroco) {
+    w.bold(true).line('*** ATENCAO: ENVIAR TROCO ***').bold(false);
+    w.size('tall').bold(true).line(`LEVAR TROCO: ${moeda(troco)}`).bold(false).size('normal');
+    w.bold(true)
+      .line(`RECEBER DO CLIENTE: ${moeda(order.trocoPara as number)}`)
+      .bold(false);
+    w.line(`(Total do pedido: ${moeda(order.total)})`);
+  } else {
+    const destaquePagamento = pixDireto
+      ? pixDireto.situacao === 'CONFIRMADO'
+        ? 'PIX CONFIRMADO - NAO COBRAR'
+        : 'PIX A CONFERIR (WHATSAPP) - NAO COBRAR NA ENTREGA'
+      : pagoOnline
+        ? 'JA PAGO - NAO COBRAR'
+        : `COBRAR ${moeda(order.total)} NA ${order.modalidade === 'ENTREGA' ? 'ENTREGA' : 'RETIRADA'}`;
+    w.bold(true).wrapped(destaquePagamento).bold(false);
+    if (!pagoOnline && !pixDireto && order.trocoPara !== null && troco <= 0) {
+      w.line('Sem troco (valor exato)');
+    }
   }
   w.rule('=');
 
   // Rodapé
   w.align('center');
   w.line(`IMPRESSO EM: ${formatDateTime(impressoEmIso)} (Brasilia)`);
-  w.line('Pedido da loja online - Nao e documento fiscal');
+  w.line('MOTOboyCity - Pedido da loja online');
   w.feed(4);
 
   if (payload.beepOnPrint && copyIndex === 1) {

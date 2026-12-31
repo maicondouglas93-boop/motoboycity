@@ -1,12 +1,28 @@
 /* Só o que a comanda tem a mais que o cupom de entrega: as linhas com valor. */
+.avisoTopo {
+  font-size: 7.5pt;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-bottom: 1mm;
+}
+.clienteLinha {
+  font-size: 9.5pt;
+  margin: 0.5mm 0;
+}
 .itens {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .itens > li {
-  margin: 1.5mm 0;
+  margin: 0;
   break-inside: avoid;
+}
+.itens > li + li {
+  margin-top: 2.5mm;
+  padding-top: 2.5mm;
+  border-top: 0.4mm dashed #000;
 }
 .linha {
   display: flex;
@@ -16,9 +32,24 @@
 .linha > span:last-child {
   flex-shrink: 0;
 }
+.unitario {
+  font-size: 8.5pt;
+}
 .escolhas {
   padding-left: 4mm;
   font-size: 9pt;
+}
+.obsItem {
+  margin-top: 1mm;
+  padding-left: 4mm;
+  font-size: 9pt;
+  font-weight: 700;
+}
+.subtotalItem {
+  margin-top: 1.2mm;
+  padding-left: 4mm;
+  font-size: 8.5pt;
+  font-weight: 600;
 }
 /* As escolhas do item, uma categoria por bloco e uma opção por linha. */
 .grupos {
@@ -56,6 +87,36 @@
   margin-top: 1.5mm;
   font-size: 12pt;
   font-weight: 800;
+}
+.pagamentoLinha {
+  margin-top: 1mm;
+  font-size: 9.5pt;
+}
+.caixaAcao {
+  margin-top: 2mm;
+  padding: 2mm;
+  border: 0.6mm solid #000;
+  text-align: center;
+  break-inside: avoid;
+}
+.caixaTitulo {
+  font-size: 9.5pt;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.caixaDestaque {
+  margin-top: 0.8mm;
+  font-size: 11pt;
+  font-weight: 800;
+}
+.caixaLinha {
+  margin-top: 0.8mm;
+  font-size: 10pt;
+  font-weight: 700;
+}
+.caixaNota {
+  margin-top: 0.5mm;
+  font-size: 8.5pt;
 }
 .destaque {
   margin-top: 1.5mm;

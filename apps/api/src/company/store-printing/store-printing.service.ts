@@ -42,7 +42,7 @@ import type { AuthenticatedPrintAgent } from './store-print-agent.guard';
 import { generateStorePrintAgentKey } from './store-print-key.util';
 
 /** Versão mais recente publicada do programa Windows `MOTOboyCity Impressão`. */
-export const LATEST_PRINT_AGENT_VERSION = '1.1.0';
+export const LATEST_PRINT_AGENT_VERSION = '1.2.0';
 /** Versão mínima do agente capaz de imprimir documentos de teste e fechamento de caixa. */
 export const MIN_DOCUMENT_PRINT_AGENT_VERSION = '1.1.0';
 /** Versão mínima do agente que lê `item.observacao` diretamente; versões anteriores recebem como grupo "Observação". */

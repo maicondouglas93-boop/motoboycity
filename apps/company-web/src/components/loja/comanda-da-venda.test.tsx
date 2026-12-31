@@ -135,15 +135,76 @@ describe('Comanda da venda', () => {
     expect(texto()).toContain('Referência: Portão azul');
   });
 
-  it('diz quanto cobrar e quanto de troco levar', () => {
+  it('diz quanto levar de troco e quanto receber sem confundir com cobrar o total', () => {
     render(
       <ComandaDaVenda venda={VENDA} loja="Açaí do Centro" impressoEm="2026-09-25T22:15:00.000Z" />,
     );
 
-    expect(texto()).toContain('Taxa de entrega');
-    expect(texto()).toMatch(/TOTAL\s*R\$\s*64,00/);
-    expect(texto()).toMatch(/COBRAR R\$\s*64,00 NA ENTREGA/);
-    expect(texto()).toMatch(/TROCO PARA R\$\s*100,00 — levar R\$\s*36,00/);
+    const comanda = texto();
+    expect(comanda).toContain('ESTE NÃO É UM CUPOM FISCAL');
+    expect(comanda).toContain('Açaí do Centro (DELIVERY)');
+    expect(comanda).toContain('Taxa de entrega');
+    expect(comanda).toMatch(/TOTAL\s*R\$\s*64,00/);
+    expect(comanda).toContain('ATENÇÃO: ENVIAR TROCO');
+    expect(comanda).toMatch(/LEVAR TROCO:\s*R\$\s*36,00/);
+    expect(comanda).toMatch(/RECEBER DO CLIENTE:\s*R\$\s*100,00/);
+    expect(comanda).toMatch(/\(Total do pedido:\s*R\$\s*64,00\)/);
+    expect(comanda).not.toMatch(/COBRAR R\$\s*64,00 NA ENTREGA/);
+  });
+
+  it('ordena cliente e telefone no topo, itens separados, e endereço/pagamento embaixo', () => {
+    render(
+      <ComandaDaVenda
+        venda={{ ...VENDA, total: 63, trocoPara: 100 }}
+        loja="Açaí do Centro"
+        impressoEm="2026-09-25T22:15:00.000Z"
+      />,
+    );
+
+    const comanda = texto();
+    const posCliente = comanda.indexOf('Cliente: Beatriz Nunes');
+    const posTel = comanda.indexOf('Tel: (35) 99873-4410');
+    const posItens = comanda.indexOf('ITENS');
+    const posEndereco = comanda.indexOf('ENDEREÇO DE ENTREGA');
+    const posPagamento = comanda.indexOf('PAGAMENTO');
+
+    expect(posCliente).toBeGreaterThan(-1);
+    expect(posTel).toBeGreaterThan(posCliente);
+    expect(posItens).toBeGreaterThan(posTel);
+    expect(posEndereco).toBeGreaterThan(posItens);
+    expect(posPagamento).toBeGreaterThan(posEndereco);
+    expect(comanda.match(/Subtotal do item/g)).toHaveLength(2);
+    expect(comanda).toMatch(/LEVAR TROCO:\s*R\$\s*37,00/);
+    expect(comanda).toMatch(/RECEBER DO CLIENTE:\s*R\$\s*100,00/);
+  });
+
+  it('dinheiro sem troco exibe cobrar o total na entrega', () => {
+    render(
+      <ComandaDaVenda
+        venda={{ ...VENDA, trocoPara: null }}
+        loja="Açaí do Centro"
+        impressoEm="2026-09-25T22:15:00.000Z"
+      />,
+    );
+
+    const comanda = texto();
+    expect(comanda).toMatch(/COBRAR R\$\s*64,00 NA ENTREGA/);
+    expect(comanda).not.toContain('ATENÇÃO: ENVIAR TROCO');
+  });
+
+  it('dinheiro com valor exato exibe cobrar total e aviso sem troco', () => {
+    render(
+      <ComandaDaVenda
+        venda={{ ...VENDA, trocoPara: 64 }}
+        loja="Açaí do Centro"
+        impressoEm="2026-09-25T22:15:00.000Z"
+      />,
+    );
+
+    const comanda = texto();
+    expect(comanda).toMatch(/COBRAR R\$\s*64,00 NA ENTREGA/);
+    expect(comanda).toContain('Sem troco (valor exato)');
+    expect(comanda).not.toContain('ATENÇÃO: ENVIAR TROCO');
   });
 
   it('pago online: não cobrar', () => {
@@ -225,7 +286,9 @@ describe('Comanda da venda', () => {
       expect(comanda).toMatch(/Cupom BEMVINDO10\s*− R\$\s*5,80/);
       // Sem o desconto na conta, a taxa sairia como 0,20.
       expect(comanda).toMatch(/Taxa de entrega\s*R\$\s*6,00/);
-      expect(comanda).toMatch(/COBRAR R\$\s58,20 NA ENTREGA/);
+      expect(comanda).toMatch(/LEVAR TROCO:\s*R\$\s*41,80/);
+      expect(comanda).toMatch(/RECEBER DO CLIENTE:\s*R\$\s*100,00/);
+      expect(comanda).toMatch(/\(Total do pedido:\s*R\$\s*58,20\)/);
     });
 
     it('sem cupom, a comanda não fala de cupom', () => {

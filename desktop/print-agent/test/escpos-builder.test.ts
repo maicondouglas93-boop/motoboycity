@@ -7,6 +7,7 @@ import {
   buildTestReceiptBuffer,
   encodeCp850,
 } from '../src/escpos/escpos-builder';
+import { buildOrderReceiptHtml } from '../src/printers/html-receipt';
 import type {
   PayloadComandaImpressao,
   PayloadFechamentoCaixaImpressao,
@@ -92,13 +93,27 @@ test('buildOrderReceiptBuffer gera ESC/POS com inicialização CP850, adicionais
   assert.ok(buf.includes(Buffer.from([0x1d, 0x56, 0x42, 0x03])), 'deve incluir comando de corte');
 
   const ascii = buf.toString('latin1');
+  assert.ok(ascii.includes('ESTE NAO E UM CUPOM FISCAL'));
   assert.ok(ascii.includes('PEDIDO #108'));
+  assert.ok(ascii.includes('(DELIVERY)'));
   assert.ok(ascii.includes('ADICIONAIS:'));
   assert.ok(ascii.includes('+ LEITE CONDENSADO'));
+  assert.ok(ascii.includes('Subtotal do item'));
   assert.ok(ascii.includes('Cupom DOCE5'));
-  assert.ok(ascii.includes('COBRAR R$ 26,00 NA ENTREGA'));
-  assert.ok(ascii.includes('TROCO PARA R$ 50,00 - LEVAR R$ 24,00'));
+  assert.ok(ascii.includes('*** ATENCAO: ENVIAR TROCO ***'));
+  assert.ok(ascii.includes('LEVAR TROCO: R$ 24,00'));
+  assert.ok(ascii.includes('RECEBER DO CLIENTE: R$ 50,00'));
+  assert.ok(ascii.includes('(Total do pedido: R$ 26,00)'));
+  assert.ok(!ascii.includes('COBRAR R$ 26,00 NA ENTREGA'));
   assert.ok(ascii.includes('Port') && ascii.includes('verde'));
+
+  // Ordem: cliente no topo -> itens -> endereço -> pagamento embaixo
+  const posCliente = ascii.indexOf('Cliente:');
+  const posItens = ascii.indexOf('ITENS');
+  const posEndereco = ascii.indexOf('ENDERECO DE ENTREGA');
+  const posPagamento = ascii.indexOf('PAGAMENTO');
+  assert.ok(posCliente > 0 && posCliente < posItens);
+  assert.ok(posItens < posEndereco && posEndereco < posPagamento);
 });
 
 test('buildOrderReceiptBuffer suporta múltiplas vias e oculta bip/corte quando desativados', () => {
@@ -278,4 +293,87 @@ test('buildOrderReceiptBuffer imprime observacao especifica do item', () => {
   );
   const text = buf.toString('latin1');
   assert.ok(text.includes('OBS: Sem cebola'));
+});
+
+test('buildOrderReceiptBuffer separa multiplos itens, exibe unitario e evita ambiguidade no troco 63/100', () => {
+  const base = samplePayload();
+  const buf = buildOrderReceiptBuffer(
+    samplePayload({
+      order: {
+        ...base.order,
+        total: 63,
+        trocoPara: 100,
+        taxaDeEntrega: 5,
+        cupom: null,
+        itens: [
+          {
+            produtoId: 'p1',
+            nome: 'Marmitex',
+            tamanho: 'Medio',
+            escolhas: [],
+            quantidade: 2,
+            unitario: 20,
+            total: 40,
+            observacao: 'Sem cebola',
+          },
+          {
+            produtoId: 'p2',
+            nome: 'Refrigerante',
+            tamanho: '2L',
+            escolhas: [],
+            quantidade: 1,
+            unitario: 18,
+            total: 18,
+          },
+        ],
+      },
+    }),
+  );
+  const text = buf.toString('latin1');
+  assert.ok(text.includes('R$ 20,00 un'));
+  assert.ok(text.includes('------------------------------------------------'));
+  assert.equal((text.match(/Subtotal do item/g) ?? []).length, 2);
+  assert.ok(text.includes('LEVAR TROCO: R$ 37,00'));
+  assert.ok(text.includes('RECEBER DO CLIENTE: R$ 100,00'));
+  assert.ok(text.includes('(Total do pedido: R$ 63,00)'));
+  assert.ok(!text.includes('COBRAR R$ 63,00 NA ENTREGA'));
+});
+
+test('buildOrderReceiptHtml segue mesma ordem, separa itens e destaca troco sem ambiguidade', () => {
+  const base = samplePayload();
+  const html = buildOrderReceiptHtml(
+    samplePayload({
+      order: {
+        ...base.order,
+        total: 63,
+        trocoPara: 100,
+        taxaDeEntrega: 5,
+        cupom: null,
+        itens: [
+          { ...base.order.itens[0]!, quantidade: 2, unitario: 29, total: 58, observacao: 'Bem passado' },
+          {
+            produtoId: 'p2',
+            nome: 'Suco Natural',
+            tamanho: null,
+            escolhas: [],
+            quantidade: 1,
+            unitario: 5,
+            total: 5,
+          },
+        ],
+      },
+    }),
+  );
+  assert.ok(html.includes('ESTE NÃO É UM CUPOM FISCAL'));
+  assert.ok(html.includes('item + item') || html.includes('.item + .item'));
+  assert.ok(html.includes('<strong>Obs.:</strong> Bem passado'));
+  assert.ok(html.includes('ATENÇÃO: ENVIAR TROCO'));
+  assert.ok(html.includes('LEVAR TROCO: R$'));
+  assert.ok(html.includes('37,00'));
+  assert.ok(html.includes('RECEBER DO CLIENTE: R$'));
+  assert.ok(html.includes('100,00'));
+  assert.ok(!html.includes('COBRAR R$'));
+  assert.ok(html.indexOf('Cliente:') < html.indexOf('ITENS'));
+  assert.ok(html.indexOf('ITENS') < html.indexOf('ENDEREÇO DE ENTREGA'));
+  assert.ok(html.indexOf('ENDEREÇO DE ENTREGA') < html.indexOf('PAGAMENTO'));
 });
