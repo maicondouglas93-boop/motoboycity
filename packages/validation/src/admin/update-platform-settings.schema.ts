@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SEASONAL_THEME_SETTINGS } from '../seasonal/seasonal-theme.rules';
 
 const slaMinutesSchema = z
   .number()
@@ -206,6 +207,19 @@ export const updatePlatformSettingsSchema = z
       .optional(),
     driverPunishmentIgnoreWithActiveDelivery: z.boolean().optional(),
     driverPunishmentOncePerDelivery: z.boolean().optional(),
+    companyHomeTheme: z
+      .enum(SEASONAL_THEME_SETTINGS, {
+        message: 'Selecione um tema sazonal válido.',
+      })
+      .optional(),
+    companyHomeThemeAnimations: z.boolean().optional(),
+    companyHomeThemeMessage: z
+      .string()
+      .trim()
+      .max(160, 'A mensagem temática deve ter no máximo 160 caracteres.')
+      .transform((value) => (value.length === 0 ? null : value))
+      .nullable()
+      .optional(),
   })
   /**
    * Era uma lista de dezesseis comparacoes, uma por campo, e cada campo novo

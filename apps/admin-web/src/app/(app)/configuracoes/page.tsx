@@ -10,8 +10,10 @@ import {
   KeyRound,
   MapPinned,
   SlidersHorizontal,
+  Sparkles,
   Tag,
 } from 'lucide-react';
+import { SEASONAL_HOLIDAY_METADATA, resolveActiveSeasonalHoliday } from '@motoboycity/validation';
 import type { LucideIcon } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { QueryState } from '@/components/ui/query-state';
@@ -254,6 +256,33 @@ export default function SettingsPage() {
       icon: KeyRound,
       tom: 'despacho',
       situacao: { estado: 'definido', texto: 'Credenciais por empresa' },
+    },
+    {
+      href: '/configuracoes/temas',
+      title: 'Temas e feriados',
+      description:
+        'Ative enfeites e animações sazonais na Home das empresas para Páscoa, Mães, Natal e mais.',
+      icon: Sparkles,
+      tom: 'alertas',
+      situacao:
+        operacao === undefined
+          ? null
+          : operacao.companyHomeTheme === 'NONE'
+            ? { estado: 'desligado', texto: 'Sem enfeites ativos na Home' }
+            : operacao.companyHomeTheme === 'AUTO'
+              ? (() => {
+                  const ativo = resolveActiveSeasonalHoliday('AUTO');
+                  return {
+                    estado: 'definido' as const,
+                    texto: ativo
+                      ? `Automático · ativo: ${SEASONAL_HOLIDAY_METADATA[ativo].name}`
+                      : 'Automático · calendário do Brasil',
+                  };
+                })()
+              : {
+                  estado: 'definido',
+                  texto: `Ativo na Home: ${SEASONAL_HOLIDAY_METADATA[operacao.companyHomeTheme].name}`,
+                },
     },
   ];
 

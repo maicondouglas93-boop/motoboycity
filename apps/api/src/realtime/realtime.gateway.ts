@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
 import type {
+  CompanySeasonalThemeState,
   JobImpressaoParaAgente,
   OperationalActivityEvent,
   PublicDeliveryTrackingLocation,
@@ -269,6 +270,11 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   emitServiceStatusChanged(payload: { acceptingOrders: boolean }): void {
     this.server.to('admin').emit('service:status-changed', payload);
     this.server.to('companies').emit('service:status-changed', payload);
+  }
+
+  emitSeasonalThemeChanged(payload: CompanySeasonalThemeState): void {
+    this.server.to('admin').emit('platform:seasonal-theme-changed', payload);
+    this.server.to('companies').emit('platform:seasonal-theme-changed', payload);
   }
 
   async emitPublicDeliveryLocation(

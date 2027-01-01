@@ -15,6 +15,7 @@ import { AdminServiceTypesModule } from './admin/service-types/admin-service-typ
 import { AuthModule } from './auth/auth.module';
 import { CompanyAddressModule } from './company/company-address.module';
 import { CompanyBusinessHoursModule } from './company/business-hours/company-business-hours.module';
+import { CompanySeasonalThemeModule } from './company/seasonal-theme/company-seasonal-theme.module';
 import { CompanyProfileModule } from './company/profile/company-profile.module';
 import { CompanyCustomersModule } from './company/customers/company-customers.module';
 import { CompanyReportsModule } from './company/reports/company-reports.module';
@@ -95,6 +96,7 @@ import { PartnerApiModule } from './partner-api/partner-api.module';
     GoogleMapsModule,
     CompanyAddressModule,
     CompanyBusinessHoursModule,
+    CompanySeasonalThemeModule,
     CompanyProfileModule,
     CompanyCustomersModule,
     CompanyReportsModule,

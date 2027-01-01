@@ -1,7 +1,12 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { DriverPunishmentTrigger, PlatformSettingsItem } from '@motoboycity/types';
-import type { UpdatePlatformSettingsPayload } from '@motoboycity/validation';
+import {
+  SEASONAL_HOLIDAY_METADATA,
+  normalizeSeasonalThemeSetting,
+  resolveActiveSeasonalHoliday,
+  type UpdatePlatformSettingsPayload,
+} from '@motoboycity/validation';
 import type { Queue } from 'bullmq';
 import {
   FINANCE_QUEUE,
@@ -63,6 +68,9 @@ export class AdminPlatformSettingsService {
         driverPunishmentMinutes: null,
         driverPunishmentIgnoreWithActiveDelivery: false,
         driverPunishmentOncePerDelivery: true,
+        companyHomeTheme: 'NONE',
+        companyHomeThemeAnimations: true,
+        companyHomeThemeMessage: null,
         updatedBy: null,
         updatedAt: null,
       };
@@ -151,6 +159,15 @@ export class AdminPlatformSettingsService {
       ...(payload.driverPunishmentOncePerDelivery !== undefined && {
         driverPunishmentOncePerDelivery: payload.driverPunishmentOncePerDelivery,
       }),
+      ...(payload.companyHomeTheme !== undefined && {
+        companyHomeTheme: payload.companyHomeTheme,
+      }),
+      ...(payload.companyHomeThemeAnimations !== undefined && {
+        companyHomeThemeAnimations: payload.companyHomeThemeAnimations,
+      }),
+      ...(payload.companyHomeThemeMessage !== undefined && {
+        companyHomeThemeMessage: payload.companyHomeThemeMessage,
+      }),
       updatedByUserId,
     };
 
@@ -209,6 +226,32 @@ export class AdminPlatformSettingsService {
       );
     }
 
+    if (
+      payload.companyHomeTheme !== undefined ||
+      payload.companyHomeThemeAnimations !== undefined ||
+      payload.companyHomeThemeMessage !== undefined
+    ) {
+      const setting = normalizeSeasonalThemeSetting(settings.companyHomeTheme);
+      const activeTheme = resolveActiveSeasonalHoliday(setting, new Date());
+      this.realtimeGateway?.emitSeasonalThemeChanged?.({
+        setting,
+        activeTheme,
+        animationsEnabled: settings.companyHomeThemeAnimations ?? true,
+        customMessage: settings.companyHomeThemeMessage ?? null,
+      });
+      const label =
+        setting === 'NONE'
+          ? 'desativado'
+          : setting === 'AUTO'
+            ? activeTheme
+              ? `automático (${SEASONAL_HOLIDAY_METADATA[activeTheme].name})`
+              : 'automático (calendário do Brasil)'
+            : SEASONAL_HOLIDAY_METADATA[setting].name;
+      this.realtimeGateway?.emitAdminActivity?.(
+        `Tema sazonal da Home das empresas atualizado: ${label}.`,
+      );
+    }
+
     return this.toItem(settings);
   }
 
@@ -238,6 +281,9 @@ export class AdminPlatformSettingsService {
     driverPunishmentMinutes: number | null;
     driverPunishmentIgnoreWithActiveDelivery: boolean;
     driverPunishmentOncePerDelivery: boolean;
+    companyHomeTheme?: string | null;
+    companyHomeThemeAnimations?: boolean | null;
+    companyHomeThemeMessage?: string | null;
     updatedBy: { id: string; name: string } | null;
     updatedAt: Date;
   }): PlatformSettingsItem {
@@ -270,6 +316,9 @@ export class AdminPlatformSettingsService {
       driverPunishmentMinutes: settings.driverPunishmentMinutes,
       driverPunishmentIgnoreWithActiveDelivery: settings.driverPunishmentIgnoreWithActiveDelivery,
       driverPunishmentOncePerDelivery: settings.driverPunishmentOncePerDelivery,
+      companyHomeTheme: normalizeSeasonalThemeSetting(settings.companyHomeTheme),
+      companyHomeThemeAnimations: settings.companyHomeThemeAnimations ?? true,
+      companyHomeThemeMessage: settings.companyHomeThemeMessage ?? null,
       updatedBy: settings.updatedBy
         ? { id: settings.updatedBy.id, name: settings.updatedBy.name }
         : null,

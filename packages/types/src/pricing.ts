@@ -1,4 +1,5 @@
 import type { DriverPunishmentTrigger } from './driver.js';
+import type { SeasonalThemeSetting } from './seasonal-theme.js';
 
 export interface ServiceTypeItem {
   id: string;
@@ -94,6 +95,9 @@ export interface PlatformSettingsItem {
   driverPunishmentMinutes: number | null;
   driverPunishmentIgnoreWithActiveDelivery: boolean;
   driverPunishmentOncePerDelivery: boolean;
+  companyHomeTheme: SeasonalThemeSetting;
+  companyHomeThemeAnimations: boolean;
+  companyHomeThemeMessage: string | null;
   updatedBy: { id: string; name: string } | null;
   updatedAt: string | null;
 }
@@ -139,6 +143,9 @@ export interface UpdatePlatformSettingsInput {
   driverPunishmentMinutes?: number;
   driverPunishmentIgnoreWithActiveDelivery?: boolean;
   driverPunishmentOncePerDelivery?: boolean;
+  companyHomeTheme?: SeasonalThemeSetting;
+  companyHomeThemeAnimations?: boolean;
+  companyHomeThemeMessage?: string | null;
 }
 
 export type SurchargeType = 'PERCENTAGE' | 'FIXED';

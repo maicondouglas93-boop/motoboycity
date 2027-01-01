@@ -18575,3 +18575,21 @@ Nenhuma alteração em produção, deploy, migration, commit ou push realizada n
   - `sacola.tsx`: move **Como você quer receber** para o topo do checkout (antes dos itens e visível antes do login); quando entrega e retirada estão ativas, não pré-seleciona entrega nem abre campos de endereço antes da escolha; na retirada mostra apenas local/instruções de retirada, dados pessoais (com `nome` pré-preenchido da conta Google) e pagamento (**Pagar na retirada**), mantendo login Google; usa `key={conta.usuarioId ?? 'anon'}` e preserva a modalidade em `sessionStorage` durante o login.
   - `pedido-de-verdade.test.tsx`: nova suíte `Retirada na loja` cobrindo escolha obrigatória, envio sem endereço (`entrega: null`, abaixo do mínimo de entrega), abertura dos campos ao escolher entrega e loja só-retirada.
 - **Status:** publicada na `main`.
+
+
+## 2027-01-01 — Temas sazonais e animações de feriados brasileiros na Home das empresas
+
+- **Decisão:** adicionar banner, guirlandas SVG e animações leves na página inicial do `company-web` para os principais feriados do Brasil (`ANO_NOVO`, `CARNAVAL`, `PASCOA`, `DIA_DAS_MAES`, `DIA_DOS_NAMORADOS`, `FESTA_JUNINA`, `DIA_DOS_PAIS`, `INDEPENDENCIA`, `DIA_DAS_CRIANCAS` e `NATAL`), ativáveis e personalizáveis em tempo real pelo painel ADM (`/configuracoes/temas`).
+- **Contratos e banco (aditivo):**
+  - `packages/types/src/seasonal-theme.ts` e campos `companyHomeTheme`, `companyHomeThemeAnimations`, `companyHomeThemeMessage` em `PlatformSettingsItem` / `UpdatePlatformSettingsInput`.
+  - `packages/validation/src/seasonal/seasonal-theme.rules.ts`: catálogo, cálculo de datas móveis (algoritmo gregoriano de Meeus/Jones/Butcher para Páscoa/Carnaval, 2º domingo de maio/agosto para Mães/Pais) e datas fixas no fuso `America/Sao_Paulo`.
+  - `packages/api-client/src/company-seasonal-theme.ts`: `GET /company/seasonal-theme`.
+  - Migration aditiva `apps/api/prisma/migrations/20270101203000_company_home_seasonal_theme/migration.sql` (padrão `NONE`, animações `true`, mensagem `NULL`). Rollback manual: `ALTER TABLE "platform_settings" DROP COLUMN "companyHomeTheme", DROP COLUMN "companyHomeThemeAnimations", DROP COLUMN "companyHomeThemeMessage";`.
+- **API e tempo real:**
+  - `RealtimeGateway.emitSeasonalThemeChanged()` publica `platform:seasonal-theme-changed` para `admin` e `companies`.
+  - Novo módulo `apps/api/src/company/seasonal-theme/` (`GET /company/seasonal-theme`, protegido por `JwtAuthGuard` + `CompanyOnlyGuard`).
+  - `AdminPlatformSettingsService` persiste e transmite alterações em tempo real e registra auditoria (`PLATFORM_SETTINGS_UPDATED`).
+- **Clientes:**
+  - `company-web`: `CompanyHomeSeasonal`, `seasonal-theme-visuals.tsx`, `seasonal-home.module.css` (respeita `prefers-reduced-motion`, partículas determinísticas `pointer-events-none` e pausa local em `sessionStorage`), integrado em `src/app/(app)/page.tsx` via TanStack Query + Socket.IO.
+  - `admin-web`: cartão **Temas e feriados** em `/configuracoes`, nova tela `/configuracoes/temas` com prévia ao vivo (`SeasonalThemePreview`), modo desligado/automático/manual, toggle de animações e mensagem personalizada.
+- **Status:** publicada na `main`.

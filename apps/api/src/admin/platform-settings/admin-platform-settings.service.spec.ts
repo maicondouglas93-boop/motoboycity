@@ -16,6 +16,7 @@ describe('AdminPlatformSettingsService', () => {
   let financeQueue: { add: jest.Mock };
   let realtimeGateway: {
     emitServiceStatusChanged: jest.Mock;
+    emitSeasonalThemeChanged: jest.Mock;
     emitAdminActivity: jest.Mock;
   };
 
@@ -29,6 +30,7 @@ describe('AdminPlatformSettingsService', () => {
     financeQueue = { add: jest.fn().mockResolvedValue(undefined) };
     realtimeGateway = {
       emitServiceStatusChanged: jest.fn(),
+      emitSeasonalThemeChanged: jest.fn(),
       emitAdminActivity: jest.fn(),
     };
 
@@ -110,6 +112,9 @@ describe('AdminPlatformSettingsService', () => {
         driverPunishmentMinutes: null,
         driverPunishmentIgnoreWithActiveDelivery: false,
         driverPunishmentOncePerDelivery: true,
+        companyHomeTheme: 'NONE',
+        companyHomeThemeAnimations: true,
+        companyHomeThemeMessage: null,
         updatedBy: null,
         updatedAt: null,
       });
@@ -167,6 +172,9 @@ describe('AdminPlatformSettingsService', () => {
         driverCommissionPercentage: 80,
         dispatchOfferTimeoutSeconds: 60,
         returnProximityRadiusMeters: 200,
+        companyHomeTheme: 'NONE',
+        companyHomeThemeAnimations: true,
+        companyHomeThemeMessage: null,
         updatedBy: { id: 'admin-1', name: 'Admin Um' },
         updatedAt: '2026-01-01T00:00:00.000Z',
       });
@@ -235,6 +243,9 @@ describe('AdminPlatformSettingsService', () => {
       expect(result).toEqual({
         driverCommissionPercentage: 75,
         dispatchOfferTimeoutSeconds: 90,
+        companyHomeTheme: 'NONE',
+        companyHomeThemeAnimations: true,
+        companyHomeThemeMessage: null,
         updatedBy: { id: 'admin-1', name: 'Admin Um' },
         updatedAt: '2026-01-02T00:00:00.000Z',
       });
@@ -487,6 +498,43 @@ describe('AdminPlatformSettingsService', () => {
       });
       expect(realtimeGateway.emitAdminActivity).toHaveBeenLastCalledWith(
         'Atendimentos abertos pela administração.',
+      );
+    });
+
+    it('valida e normaliza tema sazonal e emite evento em tempo real', async () => {
+      expect(updatePlatformSettingsSchema.safeParse({ companyHomeTheme: 'INVALIDO' }).success).toBe(
+        false,
+      );
+      const parsed = updatePlatformSettingsSchema.safeParse({
+        companyHomeTheme: 'PASCOA',
+        companyHomeThemeAnimations: false,
+        companyHomeThemeMessage: '   ',
+      });
+      expect(parsed.success).toBe(true);
+      if (!parsed.success) return;
+      expect(parsed.data.companyHomeThemeMessage).toBeNull();
+
+      prisma.platformSettings.upsert.mockResolvedValue({
+        companyHomeTheme: 'PASCOA',
+        companyHomeThemeAnimations: false,
+        companyHomeThemeMessage: null,
+        updatedBy: { id: 'admin-1', name: 'Admin Um' },
+        updatedAt: new Date('2027-03-25T15:00:00.000Z'),
+      });
+
+      const updated = await service.update(parsed.data, 'admin-1');
+
+      expect(updated.companyHomeTheme).toBe('PASCOA');
+      expect(updated.companyHomeThemeAnimations).toBe(false);
+      expect(updated.companyHomeThemeMessage).toBeNull();
+      expect(realtimeGateway.emitSeasonalThemeChanged).toHaveBeenCalledWith({
+        setting: 'PASCOA',
+        activeTheme: 'PASCOA',
+        animationsEnabled: false,
+        customMessage: null,
+      });
+      expect(realtimeGateway.emitAdminActivity).toHaveBeenCalledWith(
+        'Tema sazonal da Home das empresas atualizado: Páscoa.',
       );
     });
   });

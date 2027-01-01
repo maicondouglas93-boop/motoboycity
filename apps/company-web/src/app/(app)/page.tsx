@@ -14,6 +14,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   CompanyCustomer,
+  CompanySeasonalThemeState,
   DeliveryOperationsResult,
   ServiceTypeItem,
 } from '@motoboycity/types';
@@ -29,6 +30,7 @@ import { OperationalOrderForm } from '@/components/operations/operational-order-
 import { ServiceClosedNotice, ServiceHoursCard } from '@/components/operations/service-closed-notice';
 import { CustomerForm } from '@/components/customers/customer-form';
 import { FmSoftwarePromo } from '@/components/layout/fm-software-promo';
+import { CompanyHomeSeasonal } from '@/components/seasonal/company-home-seasonal';
 import { buildCloneSeed, type CloneSeed } from '@/components/operations/clone-delivery';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -46,6 +48,7 @@ import {
 import {
   companyAddressApi,
   companyCustomersApi,
+  companySeasonalThemeApi,
   deliveriesApi,
   serviceTypesApi,
 } from '@/lib/api-client';
@@ -148,6 +151,13 @@ function ConteudoHome() {
     enabled: Boolean(token),
     refetchInterval: 30_000,
   });
+  const seasonalThemeQuery = useQuery({
+    queryKey: ['company', 'seasonal-theme'],
+    queryFn: () => companySeasonalThemeApi.get(token as string),
+    enabled: Boolean(token),
+    staleTime: 60_000,
+    retry: false,
+  });
   const searchQuery = useQuery({
     queryKey: ['deliveries', 'search', deferredSearch],
     queryFn: () => deliveriesApi.search(token as string, { q: deferredSearch, pageSize: 20 }),
@@ -171,9 +181,13 @@ function ConteudoHome() {
     const refreshServiceStatus = () => {
       void queryClient.invalidateQueries({ queryKey: ['company', 'business-hours'] });
     };
+    const updateSeasonalTheme = (themeState: CompanySeasonalThemeState) => {
+      queryClient.setQueryData(['company', 'seasonal-theme'], themeState);
+    };
     socket.on('delivery:updated', refresh);
     socket.on('delivery:location', updateDeliveryLocation);
     socket.on('service:status-changed', refreshServiceStatus);
+    socket.on('platform:seasonal-theme-changed', updateSeasonalTheme);
     return () => {
       socket.disconnect();
     };
@@ -255,6 +269,8 @@ function ConteudoHome() {
 
   return (
     <div className="space-y-5">
+      <CompanyHomeSeasonal theme={seasonalThemeQuery.data} />
+
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-heading text-2xl font-bold tracking-tight">Central operacional</h1>

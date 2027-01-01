@@ -1,0 +1,112 @@
+.banner {
+  animation: previewBannerIn 260ms ease-out both;
+}
+
+.garland {
+  transform-origin: top center;
+  animation: previewSway 5s ease-in-out infinite;
+}
+
+.garlandLight {
+  animation: previewTwinkle 2.2s ease-in-out infinite;
+}
+
+.particleFall {
+  animation: previewFall var(--particle-duration, 6s) linear infinite;
+}
+
+.particleRise {
+  animation: previewRise var(--particle-duration, 6s) linear infinite;
+}
+
+.particleTwinkle {
+  animation: previewSparkle var(--particle-duration, 4.5s) ease-in-out infinite;
+}
+
+@keyframes previewBannerIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes previewSway {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(0.4deg);
+  }
+}
+
+@keyframes previewTwinkle {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes previewFall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -12px, 0) rotate(0deg);
+  }
+  18% {
+    opacity: 0.72;
+  }
+  84% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--particle-sway, 12px), 132px, 0) rotate(220deg);
+  }
+}
+
+@keyframes previewRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 125px, 0) scale(0.85);
+  }
+  18% {
+    opacity: 0.72;
+  }
+  84% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--particle-sway, 12px), -18px, 0) scale(1);
+  }
+}
+
+@keyframes previewSparkle {
+  0%,
+  100% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.05);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banner,
+  .garland,
+  .garlandLight,
+  .particleFall,
+  .particleRise,
+  .particleTwinkle {
+    animation: none;
+  }
+}

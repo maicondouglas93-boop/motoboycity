@@ -2,6 +2,7 @@ import {
   createAuthApi,
   createCompanyAddressApi,
   createCompanyBusinessHoursApi,
+  createCompanySeasonalThemeApi,
   createCompanyProfileApi,
   createCompanyCustomersApi,
   createCompanyFinancialApi,
@@ -39,6 +40,7 @@ configureApiClient({
 export const authApi = createAuthApi({ baseUrl: apiBaseUrl });
 export const companyAddressApi = createCompanyAddressApi({ baseUrl: apiBaseUrl });
 export const companyBusinessHoursApi = createCompanyBusinessHoursApi({ baseUrl: apiBaseUrl });
+export const companySeasonalThemeApi = createCompanySeasonalThemeApi({ baseUrl: apiBaseUrl });
 export const companyProfileApi = createCompanyProfileApi({ baseUrl: apiBaseUrl });
 export const companyCustomersApi = createCompanyCustomersApi({ baseUrl: apiBaseUrl });
 export const companyInvoicesApi = createCompanyInvoicesApi({ baseUrl: apiBaseUrl });
