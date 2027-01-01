@@ -132,12 +132,23 @@ export interface SeasonalHolidayWindow {
   theme: SeasonalHolidayTheme;
   startIso: string;
   endIso: string;
+  deactivatesOn: string;
+  label: string;
+}
+
+export interface ActiveSeasonalHolidayWindow {
+  theme: SeasonalHolidayTheme;
+  startsOn: string;
+  endsOn: string;
+  deactivatesOn: string;
   label: string;
 }
 
 export interface NextSeasonalHoliday {
   theme: SeasonalHolidayTheme;
   startsOn: string;
+  endsOn: string;
+  deactivatesOn: string;
   label: string;
 }
 
@@ -146,6 +157,14 @@ const SAO_PAULO_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
+});
+
+const SAO_PAULO_TIME_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Sao_Paulo',
+  hourCycle: 'h23',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
 });
 
 function pad2(value: number): string {
@@ -212,6 +231,23 @@ export function getSaoPauloDateParts(now: Date = new Date()): CalendarDateParts 
   return { year, month, day };
 }
 
+export function getSaoPauloIsoDate(now: Date = new Date()): string {
+  return toIsoDate(getSaoPauloDateParts(now));
+}
+
+export function getMsUntilNextSaoPauloMidnight(now: Date = new Date()): number {
+  const parts = SAO_PAULO_TIME_FORMATTER.formatToParts(now);
+  const rawHour = Number(parts.find((part) => part.type === 'hour')?.value ?? 0);
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? 0);
+  const second = Number(parts.find((part) => part.type === 'second')?.value ?? 0);
+  const elapsedSec = hour * 3600 + minute * 60 + second;
+  return Math.min(
+    86_405_000,
+    Math.max(1_500, (86_400 - elapsedSec) * 1000 - now.getUTCMilliseconds() + 1_500),
+  );
+}
+
 export function getSeasonalHolidayWindows(year: number): SeasonalHolidayWindow[] {
   const easter = computeEasterDate(year);
   const carnivalStart = addDays(easter, -51);
@@ -243,66 +279,77 @@ export function getSeasonalHolidayWindows(year: number): SeasonalHolidayWindow[]
       theme: 'ANO_NOVO',
       startIso: toIsoDate(newYearEarlyStart),
       endIso: toIsoDate(newYearEarlyEnd),
+      deactivatesOn: toIsoDate(addDays(newYearEarlyEnd, 1)),
       label: '30/12 a 03/01',
     },
     {
       theme: 'CARNAVAL',
       startIso: toIsoDate(carnivalStart),
       endIso: toIsoDate(carnivalEnd),
+      deactivatesOn: toIsoDate(addDays(carnivalEnd, 1)),
       label: formatRangeLabel(carnivalStart, carnivalEnd),
     },
     {
       theme: 'PASCOA',
       startIso: toIsoDate(easterStart),
       endIso: toIsoDate(easter),
+      deactivatesOn: toIsoDate(addDays(easter, 1)),
       label: formatRangeLabel(easterStart, easter),
     },
     {
       theme: 'DIA_DAS_MAES',
       startIso: toIsoDate(mothersStart),
       endIso: toIsoDate(mothersDay),
+      deactivatesOn: toIsoDate(addDays(mothersDay, 1)),
       label: formatRangeLabel(mothersStart, mothersDay),
     },
     {
       theme: 'DIA_DOS_NAMORADOS',
       startIso: toIsoDate(valentinesStart),
       endIso: toIsoDate(valentinesEnd),
+      deactivatesOn: toIsoDate(addDays(valentinesEnd, 1)),
       label: formatRangeLabel(valentinesStart, valentinesEnd),
     },
     {
       theme: 'FESTA_JUNINA',
       startIso: toIsoDate(juneStart),
       endIso: toIsoDate(juneEnd),
+      deactivatesOn: toIsoDate(addDays(juneEnd, 1)),
       label: formatRangeLabel(juneStart, juneEnd),
     },
     {
       theme: 'DIA_DOS_PAIS',
       startIso: toIsoDate(fathersStart),
       endIso: toIsoDate(fathersDay),
+      deactivatesOn: toIsoDate(addDays(fathersDay, 1)),
       label: formatRangeLabel(fathersStart, fathersDay),
     },
     {
       theme: 'INDEPENDENCIA',
       startIso: toIsoDate(independenceStart),
       endIso: toIsoDate(independenceEnd),
+      deactivatesOn: toIsoDate(addDays(independenceEnd, 1)),
       label: formatRangeLabel(independenceStart, independenceEnd),
     },
     {
       theme: 'DIA_DAS_CRIANCAS',
       startIso: toIsoDate(kidsStart),
       endIso: toIsoDate(kidsEnd),
+      deactivatesOn: toIsoDate(addDays(kidsEnd, 1)),
       label: formatRangeLabel(kidsStart, kidsEnd),
     },
     {
       theme: 'NATAL',
       startIso: toIsoDate(christmasStart),
       endIso: toIsoDate(christmasEnd),
+      deactivatesOn: toIsoDate(addDays(christmasEnd, 1)),
       label: formatRangeLabel(christmasStart, christmasEnd),
     },
     {
       theme: 'ANO_NOVO',
       startIso: toIsoDate(newYearLateStart),
       endIso: toIsoDate(newYearLateEnd),
+      deactivatesOn: toIsoDate({ year: year + 1, month: 1, day: 4 }),
       label: '30/12 a 03/01',
     },
   ];
@@ -316,7 +363,46 @@ export function isSeasonalThemeSetting(value: unknown): value is SeasonalThemeSe
 }
 
 export function normalizeSeasonalThemeSetting(value: unknown): SeasonalThemeSetting {
-  return isSeasonalThemeSetting(value) ? value : 'NONE';
+  return isSeasonalThemeSetting(value) ? value : 'AUTO';
+}
+
+export function getActiveSeasonalHolidayWindow(
+  now: Date = new Date(),
+): ActiveSeasonalHolidayWindow | null {
+  const todayParts = getSaoPauloDateParts(now);
+  const todayIso = toIsoDate(todayParts);
+  const match = getSeasonalHolidayWindows(todayParts.year).find(
+    (window) => todayIso >= window.startIso && todayIso <= window.endIso,
+  );
+  if (!match) return null;
+
+  if (match.theme === 'ANO_NOVO' && todayParts.month === 12) {
+    return {
+      theme: 'ANO_NOVO',
+      startsOn: `${todayParts.year}-12-30`,
+      endsOn: `${todayParts.year + 1}-01-03`,
+      deactivatesOn: `${todayParts.year + 1}-01-04`,
+      label: '30/12 a 03/01',
+    };
+  }
+
+  if (match.theme === 'ANO_NOVO' && todayParts.month === 1) {
+    return {
+      theme: 'ANO_NOVO',
+      startsOn: `${todayParts.year - 1}-12-30`,
+      endsOn: `${todayParts.year}-01-03`,
+      deactivatesOn: `${todayParts.year}-01-04`,
+      label: '30/12 a 03/01',
+    };
+  }
+
+  return {
+    theme: match.theme,
+    startsOn: match.startIso,
+    endsOn: match.endIso,
+    deactivatesOn: match.deactivatesOn,
+    label: match.label,
+  };
 }
 
 export function resolveActiveSeasonalHoliday(
@@ -325,13 +411,7 @@ export function resolveActiveSeasonalHoliday(
 ): SeasonalHolidayTheme | null {
   if (setting === 'NONE') return null;
   if (setting !== 'AUTO') return setting;
-
-  const todayParts = getSaoPauloDateParts(now);
-  const todayIso = toIsoDate(todayParts);
-  const match = getSeasonalHolidayWindows(todayParts.year).find(
-    (window) => todayIso >= window.startIso && todayIso <= window.endIso,
-  );
-  return match?.theme ?? null;
+  return getActiveSeasonalHolidayWindow(now)?.theme ?? null;
 }
 
 export function getNextSeasonalHoliday(now: Date = new Date()): NextSeasonalHoliday | null {
@@ -343,9 +423,23 @@ export function getNextSeasonalHoliday(now: Date = new Date()): NextSeasonalHoli
   ];
   const next = candidates.find((window) => window.startIso > todayIso);
   if (!next) return null;
+
+  if (next.theme === 'ANO_NOVO' && next.startIso.endsWith('-12-30')) {
+    const nextYear = Number(next.startIso.slice(0, 4)) + 1;
+    return {
+      theme: next.theme,
+      startsOn: next.startIso,
+      endsOn: `${nextYear}-01-03`,
+      deactivatesOn: `${nextYear}-01-04`,
+      label: next.label,
+    };
+  }
+
   return {
     theme: next.theme,
     startsOn: next.startIso,
+    endsOn: next.endIso,
+    deactivatesOn: next.deactivatesOn,
     label: next.label,
   };
 }

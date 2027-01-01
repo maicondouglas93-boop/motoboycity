@@ -48,6 +48,8 @@ const SeasonalThemePreview = loadPreviewComponent();
 const {
   SEASONAL_HOLIDAY_METADATA,
   computeEasterDate,
+  getActiveSeasonalHolidayWindow,
+  getNextSeasonalHoliday,
   resolveActiveSeasonalHoliday,
 } = realRequire('@motoboycity/validation');
 
@@ -90,6 +92,30 @@ test('calcula corretamente datas móveis e fixas no calendário brasileiro', () 
     'ANO_NOVO',
   );
   assert.equal(resolveActiveSeasonalHoliday('AUTO', new Date('2027-04-20T15:00:00Z')), null);
+
+  assert.deepEqual(getActiveSeasonalHolidayWindow(new Date('2026-12-30T15:00:00Z')), {
+    theme: 'ANO_NOVO',
+    startsOn: '2026-12-30',
+    endsOn: '2027-01-03',
+    deactivatesOn: '2027-01-04',
+    label: '30/12 a 03/01',
+  });
+  assert.deepEqual(getActiveSeasonalHolidayWindow(new Date('2027-01-02T15:00:00Z')), {
+    theme: 'ANO_NOVO',
+    startsOn: '2026-12-30',
+    endsOn: '2027-01-03',
+    deactivatesOn: '2027-01-04',
+    label: '30/12 a 03/01',
+  });
+  assert.equal(resolveActiveSeasonalHoliday('AUTO', new Date('2027-01-04T02:59:59Z')), 'ANO_NOVO');
+  assert.equal(resolveActiveSeasonalHoliday('AUTO', new Date('2027-01-04T03:00:00Z')), null);
+  assert.deepEqual(getNextSeasonalHoliday(new Date('2027-12-27T15:00:00Z')), {
+    theme: 'ANO_NOVO',
+    startsOn: '2027-12-30',
+    endsOn: '2028-01-03',
+    deactivatesOn: '2028-01-04',
+    label: '30/12 a 03/01',
+  });
 });
 
 test('renderiza prévia desligada sem banner temático', () => {

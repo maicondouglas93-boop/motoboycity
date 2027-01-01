@@ -18593,3 +18593,18 @@ Nenhuma alteração em produção, deploy, migration, commit ou push realizada n
   - `company-web`: `CompanyHomeSeasonal`, `seasonal-theme-visuals.tsx`, `seasonal-home.module.css` (respeita `prefers-reduced-motion`, partículas determinísticas `pointer-events-none` e pausa local em `sessionStorage`), integrado em `src/app/(app)/page.tsx` via TanStack Query + Socket.IO.
   - `admin-web`: cartão **Temas e feriados** em `/configuracoes`, nova tela `/configuracoes/temas` com prévia ao vivo (`SeasonalThemePreview`), modo desligado/automático/manual, toggle de animações e mensagem personalizada.
 - **Status:** publicada na `main`.
+
+
+## 2027-01-01 — Temas sazonais automáticos por padrão e virada à meia-noite de Brasília
+
+- **Decisão:** ativar o modo `AUTO` por padrão para que cada data comemorativa brasileira seja ligada e desligada automaticamente em `America/Sao_Paulo` (mantendo a opção `NONE` e a escolha manual no ADM), além de corrigir a expectativa exata do E2E `admin-platform-settings.e2e-spec.ts` que falhou no CI do commit `ee51b87`.
+- **Contratos e banco (aditivo):**
+  - `packages/validation/src/seasonal/seasonal-theme.rules.ts`: adicionados `deactivatesOn`, `ActiveSeasonalHolidayWindow`, `getActiveSeasonalHolidayWindow`, `getSaoPauloIsoDate` e `getMsUntilNextSaoPauloMidnight`; `normalizeSeasonalThemeSetting` passa a usar `AUTO` como fallback preservando `NONE` explícito; `ANO_NOVO` trata a janela contínua `30/12`–`03/01` com desativação em `04/01`.
+  - Migration aditiva `apps/api/prisma/migrations/20270101210000_company_home_seasonal_theme_auto_default/migration.sql` (altera default de `companyHomeTheme` para `'AUTO'` e migra `'NONE'` existente para `'AUTO'`). Rollback manual: `ALTER TABLE "platform_settings" ALTER COLUMN "companyHomeTheme" SET DEFAULT 'NONE';`.
+- **API e clientes:**
+  - `AdminPlatformSettingsService`: fallback inicial de `companyHomeTheme` atualizado para `'AUTO'`.
+  - `CompanySeasonalThemeService`: sincroniza virada de dia em `America/Sao_Paulo` (`syncCalendarTransition`, checagem a cada 60 s fora do Sandbox) e emite `platform:seasonal-theme-changed` + atividade no ADM somente em transições reais de início/fim de feriado quando `setting === 'AUTO'`.
+  - `company-web`: polling de segurança a cada 5 min e reagendamento para a próxima meia-noite de Brasília quando em modo `AUTO`.
+  - `admin-web`: escuta `platform:seasonal-theme-changed` na Home e exibe datas de ativação e desativação automática (`desativa em DD/MM` / `às 00h`) em `/configuracoes/temas`.
+- **Testes:** `admin-platform-settings.e2e-spec.ts` atualizado com `companyHomeTheme`, `companyHomeThemeAnimations`, `companyHomeThemeMessage` e teste de persistência `NONE`/`PASCOA`/`AUTO`; novos testes unitários cobrindo limites de meia-noite, `ANO_NOVO`, `syncCalendarTransition` e preservação de modo manual/`NONE`.
+- **Status:** publicada na `main`.

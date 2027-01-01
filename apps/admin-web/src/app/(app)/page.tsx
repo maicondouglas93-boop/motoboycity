@@ -452,6 +452,7 @@ export default function AdminDashboardPage() {
     socket.on('driver:presence', refreshOperation);
     socket.on('dispatch:queue-updated', refreshOperation);
     socket.on('service:status-changed', refreshSettings);
+    socket.on('platform:seasonal-theme-changed', refreshSettings);
     return () => {
       socket.disconnect();
     };

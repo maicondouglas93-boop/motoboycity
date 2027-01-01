@@ -68,7 +68,7 @@ export class AdminPlatformSettingsService {
         driverPunishmentMinutes: null,
         driverPunishmentIgnoreWithActiveDelivery: false,
         driverPunishmentOncePerDelivery: true,
-        companyHomeTheme: 'NONE',
+        companyHomeTheme: 'AUTO',
         companyHomeThemeAnimations: true,
         companyHomeThemeMessage: null,
         updatedBy: null,

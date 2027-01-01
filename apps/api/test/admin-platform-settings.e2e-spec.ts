@@ -102,6 +102,9 @@ describe('AdminPlatformSettingsController (e2e)', () => {
       driverPunishmentMinutes: null,
       driverPunishmentIgnoreWithActiveDelivery: false,
       driverPunishmentOncePerDelivery: true,
+      companyHomeTheme: 'AUTO',
+      companyHomeThemeAnimations: true,
+      companyHomeThemeMessage: null,
       updatedBy: { id: adminUserId, name: expect.any(String) },
       updatedAt: expect.any(String),
     });
@@ -140,6 +143,9 @@ describe('AdminPlatformSettingsController (e2e)', () => {
       driverPunishmentMinutes: null,
       driverPunishmentIgnoreWithActiveDelivery: false,
       driverPunishmentOncePerDelivery: true,
+      companyHomeTheme: 'AUTO',
+      companyHomeThemeAnimations: true,
+      companyHomeThemeMessage: null,
       updatedBy: { id: adminUserId, name: expect.any(String) },
       updatedAt: expect.any(String),
     });
@@ -203,6 +209,9 @@ describe('AdminPlatformSettingsController (e2e)', () => {
       driverPunishmentMinutes: null,
       driverPunishmentIgnoreWithActiveDelivery: false,
       driverPunishmentOncePerDelivery: true,
+      companyHomeTheme: 'AUTO',
+      companyHomeThemeAnimations: true,
+      companyHomeThemeMessage: null,
       updatedBy: { id: adminUserId, name: expect.any(String) },
       updatedAt: expect.any(String),
     });
@@ -233,6 +242,25 @@ describe('AdminPlatformSettingsController (e2e)', () => {
 
     expect(response.body.aiqfomeDispatchDelayMinutes).toBe(20);
     expect(response.body.dispatchOfferTimeoutSeconds).toBe(60);
+  });
+
+  it('admin configura tema sazonal NONE, PASCOA e AUTO e GET reflete a persistência', async () => {
+    for (const theme of ['NONE', 'PASCOA', 'AUTO'] as const) {
+      const patched = await request(app.getHttpServer())
+        .patch('/admin/platform-settings')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ companyHomeTheme: theme })
+        .expect(200);
+
+      expect(patched.body.companyHomeTheme).toBe(theme);
+
+      const loaded = await request(app.getHttpServer())
+        .get('/admin/platform-settings')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+
+      expect(loaded.body.companyHomeTheme).toBe(theme);
+    }
   });
 
   it('admin atualiza a comissão existente (upsert vira update)', async () => {

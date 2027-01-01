@@ -1755,10 +1755,11 @@ model PlatformSettings {
   /// motoboy e o pune outra vez pela mesma recusa.
   driverPunishmentOncePerDelivery Boolean @default(true)
 
-  /// Tema sazonal exibido na Home do painel das empresas (`NONE`, `AUTO` ou
-  /// código de feriado brasileiro). Padrão `NONE` para manter a tela limpa até
-  /// ativação explícita pelo administrador.
-  companyHomeTheme           String  @default("NONE") @db.VarChar(32)
+  /// Tema sazonal exibido na Home do painel das empresas (`AUTO`, `NONE` ou
+  /// código de feriado brasileiro). Padrão `AUTO` para ativar e desativar
+  /// automaticamente em cada data comemorativa brasileira (America/Sao_Paulo),
+  /// mantendo possibilidade de desligar (`NONE`) ou fixar manualmente no ADM.
+  companyHomeTheme           String  @default("AUTO") @db.VarChar(32)
   companyHomeThemeAnimations Boolean @default(true)
   companyHomeThemeMessage    String? @db.VarChar(160)
 

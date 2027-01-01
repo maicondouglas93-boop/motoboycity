@@ -16,6 +16,7 @@ import type { SeasonalHolidayTheme, SeasonalThemeSetting } from '@motoboycity/ty
 import {
   SEASONAL_HOLIDAY_METADATA,
   SEASONAL_HOLIDAY_THEMES,
+  getActiveSeasonalHolidayWindow,
   getNextSeasonalHoliday,
   getSaoPauloDateParts,
   getSeasonalHolidayWindows,
@@ -40,6 +41,12 @@ function formatIsoToBr(iso: string): string {
   return `${day}/${month}/${year}`;
 }
 
+function formatIsoToBrShort(iso: string): string {
+  const [, month, day] = iso.split('-');
+  if (!month || !day) return iso;
+  return `${day}/${month}`;
+}
+
 export default function SeasonalThemesSettingsPage() {
   const token = session.getToken();
   const queryClient = useQueryClient();
@@ -58,7 +65,7 @@ export default function SeasonalThemesSettingsPage() {
   );
 
   const settings = settingsQuery.data;
-  const savedTheme: SeasonalThemeSetting = settings?.companyHomeTheme ?? 'NONE';
+  const savedTheme: SeasonalThemeSetting = settings?.companyHomeTheme ?? 'AUTO';
   const savedAnimations = settings?.companyHomeThemeAnimations ?? true;
   const savedMessage = settings?.companyHomeThemeMessage ?? '';
 
@@ -75,12 +82,15 @@ export default function SeasonalThemesSettingsPage() {
   const currentYear = getSaoPauloDateParts(now).year;
   const windows = getSeasonalHolidayWindows(currentYear);
   const periodByHoliday = new Map<SeasonalHolidayTheme, string>();
+  const deactivatesByHoliday = new Map<SeasonalHolidayTheme, string>();
   for (const window of windows) {
     if (!periodByHoliday.has(window.theme)) {
       periodByHoliday.set(window.theme, window.label);
+      deactivatesByHoliday.set(window.theme, window.deactivatesOn);
     }
   }
-  const activeAutoToday = resolveActiveSeasonalHoliday('AUTO', now);
+  const activeWindow = getActiveSeasonalHolidayWindow(now);
+  const activeAutoToday = activeWindow?.theme ?? null;
   const nextHoliday = getNextSeasonalHoliday(now);
 
   const previewHoliday: SeasonalHolidayTheme | null =
@@ -92,10 +102,10 @@ export default function SeasonalThemesSettingsPage() {
 
   const previewNote =
     selectedTheme === 'AUTO'
-      ? activeAutoToday
-        ? `No modo automático, hoje (${currentYear}) o feriado ativo é ${SEASONAL_HOLIDAY_METADATA[activeAutoToday].name}.`
+      ? activeWindow
+        ? `No modo automático, hoje (${currentYear}) o feriado ativo é ${SEASONAL_HOLIDAY_METADATA[activeWindow.theme].name} — desativa automaticamente em ${formatIsoToBr(activeWindow.deactivatesOn)} às 00h (horário de Brasília).`
         : nextHoliday
-          ? `Hoje não há feriado na janela automática. Prévia do próximo feriado: ${SEASONAL_HOLIDAY_METADATA[nextHoliday.theme].name} (a partir de ${formatIsoToBr(nextHoliday.startsOn)}).`
+          ? `Hoje está desativado automaticamente (fora de datas comemorativas). Prévia do próximo feriado: ${SEASONAL_HOLIDAY_METADATA[nextHoliday.theme].name} (ativa em ${formatIsoToBr(nextHoliday.startsOn)} e desativa em ${formatIsoToBr(nextHoliday.deactivatesOn)}).`
           : null
       : null;
 
@@ -138,7 +148,7 @@ export default function SeasonalThemesSettingsPage() {
               estado: 'definido' as const,
               texto: savedActiveToday
                 ? `Automático · ativo: ${SEASONAL_HOLIDAY_METADATA[savedActiveToday].name}`
-                : 'Automático · calendário do Brasil',
+                : 'Automático · fora de data (desativado)',
             }
           : {
               estado: 'definido' as const,
@@ -248,11 +258,11 @@ export default function SeasonalThemesSettingsPage() {
                     <Badge variant="secondary">Recomendado</Badge>
                   </span>
                   <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
-                    {activeAutoToday
-                      ? `Ativo hoje: ${SEASONAL_HOLIDAY_METADATA[activeAutoToday].name}. Troca sozinho nas próximas datas.`
+                    {activeWindow
+                      ? `Ativo hoje: ${SEASONAL_HOLIDAY_METADATA[activeWindow.theme].name}. Desativa sozinho em ${formatIsoToBr(activeWindow.deactivatesOn)} às 00h.`
                       : nextHoliday
-                        ? `Próximo: ${SEASONAL_HOLIDAY_METADATA[nextHoliday.theme].name} em ${formatIsoToBr(nextHoliday.startsOn)}.`
-                        : 'Troca automaticamente nas datas comemorativas do ano.'}
+                        ? `Desativado fora das datas. Próximo: ${SEASONAL_HOLIDAY_METADATA[nextHoliday.theme].name} (${formatIsoToBr(nextHoliday.startsOn)} até desativar em ${formatIsoToBr(nextHoliday.deactivatesOn)}).`
+                        : 'Ativa e desativa automaticamente nas datas comemorativas do ano.'}
                   </span>
                 </span>
               </button>
@@ -273,6 +283,7 @@ export default function SeasonalThemesSettingsPage() {
                 const selected = selectedTheme === holiday;
                 const isToday = activeAutoToday === holiday;
                 const period = periodByHoliday.get(holiday) ?? '';
+                const deactivatesOn = deactivatesByHoliday.get(holiday);
 
                 return (
                   <button
@@ -304,7 +315,8 @@ export default function SeasonalThemesSettingsPage() {
                       {meta.shortDescription}
                     </p>
                     <p className="mt-2 text-[11px] font-medium text-admin-deep/80">
-                      Janela automática: {period}
+                      Período automático: {period}
+                      {deactivatesOn ? ` · desativa em ${formatIsoToBrShort(deactivatesOn)}` : ''}
                     </p>
                   </button>
                 );

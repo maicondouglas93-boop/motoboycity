@@ -12,6 +12,7 @@ import {
   useState,
 } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { getMsUntilNextSaoPauloMidnight } from '@motoboycity/validation';
 import type {
   CompanyCustomer,
   CompanySeasonalThemeState,
@@ -156,8 +157,28 @@ function ConteudoHome() {
     queryFn: () => companySeasonalThemeApi.get(token as string),
     enabled: Boolean(token),
     staleTime: 60_000,
+    refetchInterval: 5 * 60_000,
     retry: false,
   });
+  useEffect(() => {
+    if (!token || seasonalThemeQuery.data?.setting !== 'AUTO') return;
+    let cancelled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleNextMidnightRefresh = () => {
+      timeoutId = setTimeout(() => {
+        if (cancelled) return;
+        void queryClient.invalidateQueries({ queryKey: ['company', 'seasonal-theme'] });
+        scheduleNextMidnightRefresh();
+      }, getMsUntilNextSaoPauloMidnight());
+    };
+
+    scheduleNextMidnightRefresh();
+    return () => {
+      cancelled = true;
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    };
+  }, [queryClient, seasonalThemeQuery.data?.setting, token]);
   const searchQuery = useQuery({
     queryKey: ['deliveries', 'search', deferredSearch],
     queryFn: () => deliveriesApi.search(token as string, { q: deferredSearch, pageSize: 20 }),
